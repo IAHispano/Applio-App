@@ -131,14 +131,14 @@ export default function InferenceForm({
       setModels(models.models);
       setIndexes(models.indexes);
     });
-    loadAvailableModels(false);
+    loadAvailableModels(Boolean(linkedModel));
     const onFocus = () => loadAvailableModels(false);
     window.addEventListener("focus", onFocus);
     return () => {
       unsubscribe();
       window.removeEventListener("focus", onFocus);
     };
-  }, [loadAvailableModels, setIndexes, setModels]);
+  }, [linkedModel, loadAvailableModels, setIndexes, setModels]);
 
   const primedRef = useRef("");
   const pendingPairing = useRef<AbortController | null>(null);
@@ -152,7 +152,7 @@ export default function InferenceForm({
     setSid(0);
     if (linkedIndex === null) {
       pendingPairing.current = pairing;
-      void fetchModels()
+      void fetchModels(true)
         .then((available) => matchIndex(linkedModel, available.indexes))
         .catch(() => matchIndex(linkedModel, cachedModels()?.indexes ?? []))
         .then((matched) => {
