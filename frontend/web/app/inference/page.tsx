@@ -2,6 +2,8 @@
 
 import { Layers, Music } from "lucide-react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect } from "react";
 import Loading from "@/app/loading";
 import InferenceForm from "@/components/InferenceForm";
 import PageHeader from "@/components/layout/PageHeader";
@@ -13,8 +15,23 @@ import { useWorkspaceState } from "@/lib/workspace-state";
 const BatchForm = dynamic(() => import("@/components/BatchForm"), { ssr: false, loading: Loading });
 
 export default function InferencePage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <InferenceWorkspace />
+    </Suspense>
+  );
+}
+
+function InferenceWorkspace() {
+  const searchParams = useSearchParams();
+  const linkedModel = searchParams.get("model");
+  const linkedIndex = searchParams.get("index");
   const [mode, setMode] = useWorkspaceState<"single" | "batch">("page:inference:mode", "single");
   const { t } = useI18n();
+
+  useEffect(() => {
+    if (searchParams.get("model")) setMode("single");
+  }, [searchParams, setMode]);
 
   return (
     <div className="w-full max-w-[1920px] mx-auto page-stack">
@@ -36,7 +53,7 @@ export default function InferencePage() {
       </div>
       <PersistentWorkspace active={mode === "single"}>
         <div id="panel-single" role="tabpanel" aria-labelledby="tab-single">
-          <InferenceForm />
+          <InferenceForm linkedModel={linkedModel} linkedIndex={linkedIndex} />
         </div>
       </PersistentWorkspace>
       <PersistentWorkspace active={mode === "batch"}>

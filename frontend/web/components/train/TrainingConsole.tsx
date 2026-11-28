@@ -17,7 +17,6 @@ import {
   StopCircle,
   Terminal,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { JobError, JobStage } from "@/components/JobStatus";
 import LogProgress from "@/components/LogProgress";
@@ -54,9 +53,11 @@ export default function TrainingConsole({
   onStop,
 }: TrainingConsoleProps) {
   const { t } = useI18n();
-  const router = useRouter();
-
   const { job, error, setError } = activity;
+  const trainedModel = job?.outputFile?.toLowerCase().endsWith(".pth") ? job.outputFile : undefined;
+  const trainedIndex = typeof job?.result?.indexPath === "string" ? job.result.indexPath : undefined;
+  const inferenceParams = trainedModel ? new URLSearchParams({ model: trainedModel }) : undefined;
+  if (trainedIndex) inferenceParams?.set("index", trainedIndex);
   const cleanedLogs = useMemo(() => cleanJobLogs(job?.logs), [job?.logs]);
   // A restored job keeps its submitted limit even if the form has reset or
   // been edited since launch.
@@ -460,22 +461,23 @@ export default function TrainingConsole({
               <Check size={16} className="text-black" />
             </div>
             <div>
-              <h4 className="text-sm font-bold text-white m-0">{t("Training Completed Successfully")}</h4>
-              <p className="text-xs text-neutral-400 m-0 mt-0.5">
-                {t("Your voice model weights and feature index have been saved and are ready to use.")}
-              </p>
+              <h4 className="text-sm font-bold text-white m-0">
+                {trainedModel ? t("Training Completed Successfully") : t("Completed successfully.")}
+              </h4>
+              {trainedModel && trainedIndex && (
+                <p className="text-xs text-neutral-400 m-0 mt-0.5">
+                  {t("Your voice model weights and feature index have been saved and are ready to use.")}
+                </p>
+              )}
             </div>
           </div>
 
           <div className="action-row [--action-column:11rem]">
-            <Button
-              onClick={() =>
-                router.push(`/inference?model=${encodeURIComponent(`logs/${modelName}/${modelName}.pth`)}`)
-              }
-              iconAfter={<ArrowRight size={14} />}
-            >
-              {t("Test in Inference")}
-            </Button>
+            {inferenceParams && (
+              <Button href={`/inference?${inferenceParams}`} iconAfter={<ArrowRight size={14} />}>
+                {t("Test in Inference")}
+              </Button>
+            )}
             <Button href="/models" variant="ghost" icon={<Layers />}>
               {t("View in Models Library")}
             </Button>

@@ -29,7 +29,13 @@ import { usePersistentJob } from "@/lib/useJob";
 import { useSpeakers } from "@/lib/useSpeakers";
 import { useWorkspaceState } from "@/lib/workspace-state";
 
-export default function InferenceForm() {
+export default function InferenceForm({
+  linkedModel,
+  linkedIndex,
+}: {
+  linkedModel: string | null;
+  linkedIndex: string | null;
+}) {
   const { t } = useI18n();
 
   const [models, setModels] = useWorkspaceState<string[]>(
@@ -116,8 +122,8 @@ export default function InferenceForm() {
   // loadAvailableModels so the fetch is not restarted on every model change.
   // biome-ignore lint/correctness/useExhaustiveDependencies: select once per model list
   useEffect(() => {
-    if (models.length > 0 && !pthPath) handleModelSelect(models[0], indexes);
-  }, [models, indexes, pthPath]);
+    if (models.length > 0 && !pthPath && !linkedModel) handleModelSelect(models[0], indexes);
+  }, [models, indexes, pthPath, linkedModel]);
 
   // Initial model fetch & refresh on window focus
   useEffect(() => {
@@ -134,20 +140,32 @@ export default function InferenceForm() {
     };
   }, [loadAvailableModels, setIndexes, setModels]);
 
-  // Pre-select model from URL params if available (e.g. from Models library)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const m = params.get("model");
-      if (m) {
-        setPthPath(m);
-        const idx = params.get("index");
-        if (idx) setIndexPath(idx);
-      }
-    }
-  }, [setPthPath, setIndexPath]);
-
   const primedRef = useRef("");
+  const pendingPairing = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!linkedModel) return;
+    const pairing = new AbortController();
+    primedRef.current = "";
+    setPthPath(linkedModel);
+    setIndexPath(linkedIndex ?? "");
+    setSid(0);
+    if (linkedIndex === null) {
+      pendingPairing.current = pairing;
+      void fetchModels()
+        .then((available) => matchIndex(linkedModel, available.indexes))
+        .catch(() => matchIndex(linkedModel, cachedModels()?.indexes ?? []))
+        .then((matched) => {
+          if (pairing.signal.aborted) return;
+          pendingPairing.current = null;
+          setIndexPath(matched);
+        });
+    }
+    return () => {
+      pairing.abort();
+      if (pendingPairing.current === pairing) pendingPairing.current = null;
+    };
+  }, [linkedModel, linkedIndex, setPthPath, setIndexPath, setSid]);
 
   // Settings sent with the preload so the API can run one tiny background
   // conversion that warms the embedder, F0 models, index and device kernels.
@@ -174,10 +192,16 @@ export default function InferenceForm() {
     formantTimbre,
   });
 
+  const handleIndexSelect = (selected: string) => {
+    pendingPairing.current?.abort();
+    pendingPairing.current = null;
+    setIndexPath(selected);
+  };
+
   const handleModelSelect = (selected: string, idxList = indexes) => {
     setPthPath(selected);
     const matched = matchIndex(selected, idxList);
-    setIndexPath(matched);
+    handleIndexSelect(matched);
     setSid(0);
     if (selected) {
       primedRef.current = selected;
@@ -193,18 +217,18 @@ export default function InferenceForm() {
   // conversion does not sit on model loading.
   // biome-ignore lint/correctness/useExhaustiveDependencies: prime once per selected model
   useEffect(() => {
-    if (!conversion.loaded || !pthPath || primedRef.current === pthPath) return;
+    if (!conversion.loaded || !pthPath || pendingPairing.current || primedRef.current === pthPath) return;
     primedRef.current = pthPath;
     void apiSend("/api/models/preload", "POST", {
       pthPath,
       prime: true,
-      params: primeParams(pthPath, matchIndex(pthPath, indexes)),
+      params: primeParams(pthPath, indexPath),
     }).catch(() => {});
-  }, [conversion.loaded, pthPath]);
+  }, [conversion.loaded, pthPath, indexPath]);
 
   const handleUnloadModel = () => {
     setPthPath("");
-    setIndexPath("");
+    handleIndexSelect("");
     setSid(0);
   };
 
@@ -320,7 +344,7 @@ export default function InferenceForm() {
             onUnload={handleUnloadModel}
             onRefresh={loadAvailableModels}
             onOpen={() => loadAvailableModels(false)}
-            onIndexChange={setIndexPath}
+            onIndexChange={handleIndexSelect}
             speakers={speakers}
             sid={sid}
             onSpeakerChange={setSid}
