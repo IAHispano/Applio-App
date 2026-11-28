@@ -98,24 +98,50 @@ export default function InferenceForm() {
     if (!speakers.includes(sid)) setSid(0);
   }, [speakers, sid, setSid]);
 
+  const pendingAutoIndexRef = useRef("");
+  const awaitingFreshModelsRef = useRef(false);
+  const urlInitRef = useRef(false);
+  const initialModelsRef = useRef(models);
+  const initialIndexesRef = useRef(indexes);
+
   // Load models and indexes
   const loadAvailableModels = useCallback(
     (force = true) => {
+      if (force) awaitingFreshModelsRef.current = true;
       fetchModels(force)
         .then((m) => {
+          if (force) awaitingFreshModelsRef.current = false;
           setModels(m.models);
           setIndexes(m.indexes);
+          if (force && pendingAutoIndexRef.current) {
+            const matched = matchIndex(pendingAutoIndexRef.current, m.indexes);
+            if (matched) setIndexPath(matched);
+            pendingAutoIndexRef.current = "";
+          }
           setLoadError("");
         })
-        .catch((e) => setLoadError(errMsg(e)));
+        .catch((e) => {
+          if (force) {
+            awaitingFreshModelsRef.current = false;
+            pendingAutoIndexRef.current = "";
+          }
+          setLoadError(errMsg(e));
+        });
     },
-    [setIndexes, setModels],
+    [setIndexPath, setIndexes, setModels],
   );
 
   // Preselect the first model when nothing is chosen yet. Kept out of
   // loadAvailableModels so the fetch is not restarted on every model change.
   // biome-ignore lint/correctness/useExhaustiveDependencies: select once per model list
   useEffect(() => {
+    if (
+      !urlInitRef.current &&
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("model")
+    ) {
+      return;
+    }
     if (models.length > 0 && !pthPath) handleModelSelect(models[0], indexes);
   }, [models, indexes, pthPath]);
 
@@ -136,16 +162,43 @@ export default function InferenceForm() {
 
   // Pre-select model from URL params if available (e.g. from Models library)
   useEffect(() => {
+    urlInitRef.current = true;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const m = params.get("model");
       if (m) {
+        const snapshot = cachedModels();
+        const currentModels = snapshot?.models ?? initialModelsRef.current;
+        const currentIndexes = snapshot?.indexes ?? initialIndexesRef.current;
         setPthPath(m);
+        setSid(0);
         const idx = params.get("index");
-        if (idx) setIndexPath(idx);
+        if (idx) {
+          pendingAutoIndexRef.current = "";
+          setIndexPath(idx);
+        } else {
+          const matched = matchIndex(m, currentIndexes);
+          setIndexPath(matched);
+          pendingAutoIndexRef.current = matched ? "" : m;
+        }
+        if (!currentModels.includes(m) || (!idx && !matchIndex(m, currentIndexes))) {
+          loadAvailableModels(true);
+        }
       }
     }
-  }, [setPthPath, setIndexPath]);
+  }, [loadAvailableModels, setIndexPath, setPthPath, setSid]);
+
+  useEffect(() => {
+    if (pendingAutoIndexRef.current && pendingAutoIndexRef.current === pthPath && indexes.length > 0) {
+      const matched = matchIndex(pthPath, indexes);
+      if (matched) {
+        setIndexPath(matched);
+        pendingAutoIndexRef.current = "";
+      } else if (!awaitingFreshModelsRef.current) {
+        pendingAutoIndexRef.current = "";
+      }
+    }
+  }, [indexes, pthPath, setIndexPath]);
 
   const primedRef = useRef("");
 
@@ -175,6 +228,7 @@ export default function InferenceForm() {
   });
 
   const handleModelSelect = (selected: string, idxList = indexes) => {
+    pendingAutoIndexRef.current = "";
     setPthPath(selected);
     const matched = matchIndex(selected, idxList);
     setIndexPath(matched);
@@ -198,15 +252,24 @@ export default function InferenceForm() {
     void apiSend("/api/models/preload", "POST", {
       pthPath,
       prime: true,
-      params: primeParams(pthPath, matchIndex(pthPath, indexes)),
+      params: primeParams(pthPath, indexPath || matchIndex(pthPath, indexes)),
     }).catch(() => {});
   }, [conversion.loaded, pthPath]);
 
   const handleUnloadModel = () => {
+    pendingAutoIndexRef.current = "";
     setPthPath("");
     setIndexPath("");
     setSid(0);
   };
+
+  const handleIndexChange = useCallback(
+    (nextIndex: string) => {
+      pendingAutoIndexRef.current = "";
+      setIndexPath(nextIndex);
+    },
+    [setIndexPath],
+  );
 
   const directAudioUrl = job?.outputFile ? outputUrl(job.outputFile) : null;
   const jobInputPath = job?.params?.inputPath;
@@ -320,7 +383,7 @@ export default function InferenceForm() {
             onUnload={handleUnloadModel}
             onRefresh={loadAvailableModels}
             onOpen={() => loadAvailableModels(false)}
-            onIndexChange={setIndexPath}
+            onIndexChange={handleIndexChange}
             speakers={speakers}
             sid={sid}
             onSpeakerChange={setSid}

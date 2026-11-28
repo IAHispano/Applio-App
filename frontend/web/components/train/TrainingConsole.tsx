@@ -24,10 +24,41 @@ import LogProgress from "@/components/LogProgress";
 import { eventText, parseConsoleEvents, splitLogFragments } from "@/components/train/consoleEvents";
 import { Alert, Badge, Button, Card, SegmentedControl, StatTile } from "@/components/ui";
 import ProgressBar from "@/components/ui/ProgressBar";
-import { errMsg, stopJob } from "@/lib/api";
+import { errMsg, fetchModels, stopJob } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { matchIndex } from "@/lib/model-index";
 import { toast } from "@/lib/toast";
 import { cleanJobLogs, type useJob } from "@/lib/useJob";
+
+function pickBestCheckpoint(models: string[], name: string): string {
+  if (!name) return "";
+  const prefix = `logs/${name}/`;
+  const candidates = models
+    .map((raw) => {
+      const norm = raw.replace(/\\/g, "/");
+      return { raw, norm, file: norm.slice(norm.lastIndexOf("/") + 1) };
+    })
+    .filter((m) => m.norm.startsWith(prefix) && m.file.toLowerCase().endsWith(".pth"));
+
+  let bestEpoch: { raw: string; epoch: number; step: number } | null = null;
+  for (const m of candidates) {
+    if (!m.file.startsWith(`${name}_`)) continue;
+    const match = m.file.slice(name.length + 1).match(/^(\d+)e_(\d+)s\.pth$/i);
+    if (!match) continue;
+    const epoch = Number.parseInt(match[1], 10);
+    const step = Number.parseInt(match[2], 10);
+    if (!bestEpoch || epoch > bestEpoch.epoch || (epoch === bestEpoch.epoch && step > bestEpoch.step)) {
+      bestEpoch = { raw: m.raw, epoch, step };
+    }
+  }
+  if (bestEpoch) return bestEpoch.raw;
+
+  const exact = candidates.find((m) => m.file === `${name}.pth`);
+  if (exact) return exact.raw;
+
+  if (candidates.length > 0) return candidates[candidates.length - 1].raw;
+  return `logs/${name}/${name}.pth`;
+}
 
 interface TrainingConsoleProps {
   jobId: string | null;
@@ -71,6 +102,13 @@ export default function TrainingConsole({
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [openingInference, setOpeningInference] = useState(false);
+  const openingInferenceRef = useRef(false);
+
+  const effectiveModelName =
+    (typeof job?.params?.modelName === "string" && job.params.modelName.trim()) || modelName.trim();
+  const stepKind = typeof job?.params?.step === "string" ? job.params.step : undefined;
+  const canTestInInference = stepKind !== "preprocess" && stepKind !== "extract";
 
   const logEndRef = useRef<HTMLDivElement>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
@@ -243,6 +281,27 @@ export default function TrainingConsole({
       } catch (e) {
         setError(errMsg(e));
       }
+    }
+  }
+
+  async function handleTestInInference() {
+    if (openingInferenceRef.current) return;
+    openingInferenceRef.current = true;
+    setOpeningInference(true);
+    try {
+      const rawOutput = typeof job?.outputFile === "string" ? job.outputFile : "";
+      let pth = rawOutput.toLowerCase().endsWith(".pth") ? rawOutput : "";
+      let idx = rawOutput.toLowerCase().endsWith(".index") ? rawOutput : "";
+      const { models, indexes } = await fetchModels(true).catch(() => ({ models: [], indexes: [] }));
+      if (!pth) pth = pickBestCheckpoint(models, effectiveModelName);
+      if (!idx) idx = matchIndex(pth, indexes);
+      if (!pth) return;
+      router.push(
+        `/inference?model=${encodeURIComponent(pth)}${idx ? `&index=${encodeURIComponent(idx)}` : ""}`,
+      );
+    } finally {
+      openingInferenceRef.current = false;
+      setOpeningInference(false);
     }
   }
 
@@ -468,14 +527,15 @@ export default function TrainingConsole({
           </div>
 
           <div className="action-row [--action-column:11rem]">
-            <Button
-              onClick={() =>
-                router.push(`/inference?model=${encodeURIComponent(`logs/${modelName}/${modelName}.pth`)}`)
-              }
-              iconAfter={<ArrowRight size={14} />}
-            >
-              {t("Test in Inference")}
-            </Button>
+            {canTestInInference && (
+              <Button
+                onClick={handleTestInInference}
+                disabled={openingInference}
+                iconAfter={<ArrowRight size={14} />}
+              >
+                {t("Test in Inference")}
+              </Button>
+            )}
             <Button href="/models" variant="ghost" icon={<Layers />}>
               {t("View in Models Library")}
             </Button>

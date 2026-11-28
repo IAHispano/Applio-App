@@ -765,6 +765,7 @@ async fn run(
         message = stdout.trim().lines().last().unwrap_or("Done").trim().into();
     }
     let mut output = None;
+    let mut trained_model = None;
     if kind == "train" || pipeline {
         if pipeline {
             engine.jobs.log(
@@ -790,11 +791,9 @@ async fn run(
         )
         .await?;
         engine.jobs.progress(&job.id, 100.0);
-        output = Some(
-            engine
-                .runtime
-                .model_relative(&artifacts::trained(&directory, &name, &before, epochs)?),
-        );
+        let file = artifacts::trained(&directory, &name, &before, epochs)?;
+        output = Some(engine.runtime.model_relative(&file));
+        trained_model = Some(file);
         message = format!(
             "Model {name} trained successfully{}",
             if pipeline { "!" } else { "." }
@@ -836,6 +835,11 @@ async fn run(
     engine.jobs.stage(&job.id, "Checking output…", None, None);
     if pipeline {
         engine.jobs.log(&job.id, ">>> [4/4] Verifying artifacts...");
+    }
+    if let Some(ref model_file) = trained_model {
+        engine
+            .jobs
+            .log(&job.id, &format!("Model ready: {}", model_file.display()));
     }
     Ok(JobResult::new(json!({"message":message}), output))
 }
