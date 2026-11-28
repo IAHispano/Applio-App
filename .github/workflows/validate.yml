@@ -59,8 +59,8 @@ jobs:
         run: node scripts/cargo.mjs fmt --all -- --check
       - name: Test native API
         run: node scripts/cargo.mjs test -p applio-api --lib
-      - name: Build unsigned installers and exported interface
-        # Exercise release-mode packaging without publishing or signing secrets.
+      - name: Build installers and exported interface
+        # Exercise release-mode packaging without publishing or using signing secrets.
         working-directory: frontend/desktop
         run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
         env:
@@ -85,6 +85,7 @@ jobs:
           mkdir -p "$mountpoint"
           hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mountpoint"
           trap 'hdiutil detach "$mountpoint"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mountpoint/Applio.app"
           executable=$(find "$mountpoint/Applio.app/Contents/MacOS" -type f -perm +111 -print -quit)
           test -n "$executable" && echo "macOS executable: $executable"
       - name: Upload installers for platform acceptance tests

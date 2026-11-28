@@ -183,6 +183,31 @@ jobs:
       - name: Collect Tauri installers
         run: node scripts/collect-tauri-artifacts.mjs
 
+      - name: Verify distributed macOS bundles
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          installers="$PWD/frontend/desktop/dist-installers"
+          image=("$installers"/*.dmg)
+          compatibility=("$installers"/*-macOS-*.zip)
+          updater=("$installers"/*-macOS-*.app.tar.gz)
+          test -f "${image[0]}"
+          test -f "${compatibility[0]}"
+          test -f "${updater[0]}"
+          test -s "${updater[0]}.sig"
+
+          check_dir=$(mktemp -d "$RUNNER_TEMP/applio-signing.XXXXXX")
+          mountpoint="$check_dir/dmg"
+          mkdir -p "$mountpoint" "$check_dir/zip" "$check_dir/updater"
+          hdiutil attach "${image[0]}" -readonly -nobrowse -mountpoint "$mountpoint"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          ditto -x -k "${compatibility[0]}" "$check_dir/zip"
+          tar -xzf "${updater[0]}" -C "$check_dir/updater"
+          for bundle in "$mountpoint" "$check_dir/zip" "$check_dir/updater"; do
+            codesign --verify --deep --strict --verbose=2 "$bundle/Applio.app"
+          done
+
       - name: Upload build artifacts
         # Installers are already compressed (.exe/.dmg/.AppImage/.deb), so
         # upload them directly instead of re-zipping (saves CPU on every job

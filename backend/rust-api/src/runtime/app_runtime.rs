@@ -271,22 +271,8 @@ pub fn prepare(
         }
     }
     if packaged && code != data {
-        let marker = data.join(".seed-version");
-        let version = env!("CARGO_PKG_VERSION");
-        let seeded = std::fs::read_to_string(&marker).unwrap_or_default();
-        let changed = seeded.trim() != version;
-        for name in [
-            "requirements.txt",
-            "requirements-uvr.txt",
-            "LICENSE",
-            "core.py",
-            "uvr",
-            "tools",
-        ] {
-            if code.join(name).exists() && (changed || name.starts_with("requirements")) {
-                copy_tree(&code.join(name), &data.join(name), true, None)?;
-            }
-        }
+        // Setup and Python launchers read code and requirements from the bundle.
+        // Seed only resources that still serve as working data.
         for name in [
             "assets",
             "plugins",
@@ -308,11 +294,6 @@ pub fn prepare(
             )?;
         }
         std::fs::create_dir_all(data.join("rvc/models"))?;
-        if seeded != version
-            || !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && !linked(&m))
-        {
-            publish(&marker, version.as_bytes(), true)?;
-        }
     }
     let mut env = Environment::new();
     let dotenv = data.join(".env");
@@ -375,8 +356,16 @@ mod tests {
         let data = root.path().join("data");
         let config = root.path().join("config");
         fs::create_dir_all(code.join("assets/themes")).unwrap();
-        fs::write(code.join("requirements.txt"), "packages").unwrap();
-        fs::write(code.join("core.py"), "current engine entry").unwrap();
+        fs::create_dir_all(code.join("uvr")).unwrap();
+        for name in [
+            "core.py",
+            "uvr/install.py",
+            "requirements.txt",
+            "requirements-uvr.txt",
+            "LICENSE",
+        ] {
+            fs::write(code.join(name), "installed resource").unwrap();
+        }
         fs::write(code.join("assets/themes/builtin.json"), "ruby").unwrap();
         fs::write(code.join("assets/preset.json"), "factory").unwrap();
         fs::create_dir_all(data.join("assets/themes")).unwrap();
@@ -386,39 +375,35 @@ mod tests {
         start();
 
         let theme = data.join("assets/themes/builtin.json");
-        let requirements = data.join("requirements.txt");
-        let marker = data.join(".seed-version");
-        let timestamps: Vec<_> = [&theme, &requirements, &marker]
-            .into_iter()
-            .map(|path| {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)
-                    .unwrap()
-                    .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
-                    .unwrap();
-                fs::metadata(path).unwrap().modified().unwrap()
-            })
-            .collect();
-        start();
-        for (path, timestamp) in [&theme, &requirements, &marker].into_iter().zip(timestamps) {
-            assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), timestamp);
+        for name in [
+            "core.py",
+            "uvr",
+            "requirements.txt",
+            "requirements-uvr.txt",
+            "LICENSE",
+        ] {
+            assert!(
+                !data.join(name).exists(),
+                "{name} was copied to writable data"
+            );
         }
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&theme)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        let timestamp = fs::metadata(&theme).unwrap().modified().unwrap();
+        start();
+        assert_eq!(fs::metadata(&theme).unwrap().modified().unwrap(), timestamp);
 
         fs::write(&theme, "jade").unwrap();
-        fs::remove_file(&requirements).unwrap();
-        fs::write(&marker, "previous version").unwrap();
-        fs::write(data.join("core.py"), "old engine entry").unwrap();
+        fs::write(data.join("core.py"), "legacy file").unwrap();
         start();
         assert_eq!(fs::read_to_string(theme).unwrap(), "ruby");
-        assert_eq!(fs::read_to_string(requirements).unwrap(), "packages");
-        assert_eq!(
-            fs::read_to_string(marker).unwrap(),
-            env!("CARGO_PKG_VERSION")
-        );
         assert_eq!(
             fs::read_to_string(data.join("core.py")).unwrap(),
-            "current engine entry"
+            "legacy file"
         );
         assert_eq!(
             fs::read_to_string(data.join("assets/preset.json")).unwrap(),

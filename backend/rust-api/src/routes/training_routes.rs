@@ -765,6 +765,7 @@ async fn run(
         message = stdout.trim().lines().last().unwrap_or("Done").trim().into();
     }
     let mut output = None;
+    let mut index_path = None;
     if kind == "train" || pipeline {
         if pipeline {
             engine.jobs.log(
@@ -825,9 +826,12 @@ async fn run(
         engine
             .jobs
             .log(&job.id, &format!("Index ready: {}", file.display()));
+        let relative = engine.runtime.model_relative(&file);
         if kind == "index" {
             message = format!("Index file for {name} is ready.");
-            output = Some(engine.runtime.model_relative(&file));
+            output = Some(relative);
+        } else {
+            index_path = Some(relative);
         }
     }
     if token.is_cancelled() {
@@ -837,7 +841,15 @@ async fn run(
     if pipeline {
         engine.jobs.log(&job.id, ">>> [4/4] Verifying artifacts...");
     }
-    Ok(JobResult::new(json!({"message":message}), output))
+    if let Some(model) = output.as_ref().filter(|_| kind == "train" || pipeline) {
+        engine
+            .jobs
+            .log(&job.id, &format!("Voice model ready: {model}"));
+    }
+    Ok(JobResult::new(
+        json!({"message":message, "indexPath":index_path}),
+        output,
+    ))
 }
 async fn stop(State(state): State<Arc<Training>>, request: Request) -> Result<Json<Value>, Error> {
     let input = uploads::parse(request, &state.engine.runtime.uploads, &[]).await?;
@@ -872,4 +884,92 @@ async fn stop(State(state): State<Arc<Training>>, request: Request) -> Result<Js
     } else {
         json!({"ok":true,"killed":stopped})
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn training_returns_the_exported_checkpoint_and_verified_index() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, source) in [
+            ("assets/config_template.json", "{}"),
+            ("backend/applio/rvc/configs/config.py", ""),
+            (
+                "backend/applio/rvc/train/train.py",
+                r#"
+import os
+import sys
+from pathlib import Path
+
+name = sys.argv[1]
+directory = Path(os.environ["APPLIO_LOGS_DIR"]) / name
+directory.mkdir(exist_ok=True)
+for filename in [f"{name}_1e_9s.pth", f"{name}_2e_18s.pth", "G_18.pth"]:
+    (directory / filename).write_bytes(b"checkpoint")
+print(f"Model {name} trained successfully.")
+"#,
+            ),
+            (
+                "backend/applio/rvc/train/process/extract_index.py",
+                r#"
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+(directory / f"{directory.name}.index").write_bytes(b"index")
+"#,
+            ),
+        ] {
+            let path = root.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        let config = crate::ApiConfig {
+            code_root: root.path().into(),
+            data_root: root.path().join("data"),
+            config_dir: root.path().join("config"),
+        };
+        let runtime = crate::engine_runtime::EngineRuntime::with_python(
+            &config,
+            Some(if cfg!(windows) { "python" } else { "python3" }.into()),
+        )
+        .unwrap();
+        let engine = NativeEngine::open(
+            runtime.clone(),
+            Arc::new(crate::engine::RuntimeReadiness::new(runtime, true)),
+        )
+        .unwrap();
+        let params = json!({"modelName": "test-voice", "totalEpoch": 2, "indexAlgorithm": "Auto"});
+        let job = engine.jobs.create(JobType::Train, params.clone()).unwrap();
+        let result = run(
+            engine.clone(),
+            job,
+            CancellationToken::new(),
+            params,
+            "train",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result.output_file.as_deref(),
+            Some("logs/test-voice/test-voice_2e_18s.pth")
+        );
+        assert_eq!(
+            result.result["indexPath"],
+            "logs/test-voice/test-voice.index"
+        );
+
+        let params = json!({"modelName": "test-voice", "indexAlgorithm": "Auto"});
+        let job = engine.jobs.create(JobType::Train, params.clone()).unwrap();
+        let result = run(engine, job, CancellationToken::new(), params, "index")
+            .await
+            .unwrap();
+        assert_eq!(
+            result.output_file.as_deref(),
+            Some("logs/test-voice/test-voice.index")
+        );
+        assert!(result.result["indexPath"].is_null());
+    }
 }
