@@ -30,7 +30,7 @@ export function releaseNotes({ version, repository, cwd = process.cwd() }) {
     ...lines,
     "",
     "### macOS first launch",
-    'The app is not Apple-notarized yet. If macOS reports Applio is "damaged", run `xattr -cr /Applications/Applio.app` and open it again.',
+    "The app is signed ad hoc. On first launch, macOS may block it. After trying to open Applio, go to System Settings → Privacy & Security and choose Open Anyway for Applio.",
     "",
   ].join("\n");
 }
