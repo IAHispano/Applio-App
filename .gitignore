@@ -33,6 +33,7 @@ venv
 
 # Node workspaces
 node_modules
+.pnpm-store/
 backend/api/dist
 backend/api/.env
 frontend/web/.next
