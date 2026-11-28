@@ -295,7 +295,7 @@ export default function VoiceModelCard({
           <Music size={26} className="text-neutral-600" />
           <p className="text-xs text-neutral-400 m-0 max-w-[240px] leading-relaxed">
             {models.length === 0
-              ? t("No models found in logs/. Download one or train your own to get started.")
+              ? t("No voice models found. Download one or train your own to get started.")
               : t("Pick a voice model above — its index file is paired automatically.")}
           </p>
           {models.length === 0 && (

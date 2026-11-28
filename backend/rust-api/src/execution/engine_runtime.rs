@@ -169,6 +169,9 @@ pub struct EngineRuntime {
     pub data: PathBuf,
     pub config_dir: PathBuf,
     pub backend: PathBuf,
+    pub models: PathBuf,
+    pub training: PathBuf,
+    pub weights: PathBuf,
     pub logs: PathBuf,
     pub logs_move_error: Option<String>,
     pub outputs: PathBuf,
@@ -204,15 +207,38 @@ impl EngineRuntime {
         let configuration = ConfigStore::open(config)?;
         let (logs, logs_move_error) =
             crate::storage::initialize(&configuration, &data, &config_dir)?;
-        let outputs = env("OUTPUTS_DIR")
-            .map(|path| data.join(path))
-            .unwrap_or_else(|| data.join("assets/audios"));
-        let uploads = env("UPLOADS_DIR")
-            .map(|path| data.join(path))
-            .unwrap_or_else(|| data.join("assets/audios/_uploads"));
-        for directory in [&logs, &outputs, &uploads] {
+        let resolve_dir = |override_path: Option<OsString>, default: &str| -> Result<PathBuf> {
+            let raw = override_path
+                .filter(|value| !value.is_empty())
+                .map(|path| data.join(path))
+                .unwrap_or_else(|| data.join(default));
+            crate::storage::absolute(&raw)
+        };
+        let models = resolve_dir(env("APPLIO_MODELS_DIR"), "models")?;
+        let training = resolve_dir(env("APPLIO_TRAIN_DIR"), "training")?;
+        let weights = resolve_dir(env("APPLIO_WEIGHTS_DIR"), "weights")?;
+        let outputs = resolve_dir(
+            env("APPLIO_OUTPUTS_DIR").or_else(|| env("OUTPUTS_DIR")),
+            "outputs",
+        )?;
+        let uploads = match env("UPLOADS_DIR").filter(|value| !value.is_empty()) {
+            Some(override_dir) => crate::storage::absolute(&data.join(override_dir))?,
+            None => outputs.join("_uploads"),
+        };
+        for directory in [&logs, &models, &training, &weights, &outputs] {
             std::fs::create_dir_all(directory)?;
         }
+        crate::storage::migrate_layout(&crate::storage::LayoutRoots {
+            code: &code,
+            data: &data,
+            config_dir: &config_dir,
+            logs: &logs,
+            models: &models,
+            training: &training,
+            weights: &weights,
+            outputs: &outputs,
+        })?;
+        std::fs::create_dir_all(&uploads)?;
         let backend = env("APPLIO_BACKEND_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| code.join("backend/applio"));
@@ -227,6 +253,9 @@ impl EngineRuntime {
             data,
             config_dir,
             backend,
+            models,
+            training,
+            weights,
             logs,
             logs_move_error,
             outputs,
@@ -290,6 +319,10 @@ impl EngineRuntime {
             ("APPLIO_CONFIG_DIR", self.config_dir.as_os_str()),
             ("APPLIO_BACKEND_ROOT", self.backend.as_os_str()),
             ("APPLIO_LOGS_DIR", self.logs.as_os_str()),
+            ("APPLIO_MODELS_DIR", self.models.as_os_str()),
+            ("APPLIO_TRAIN_DIR", self.training.as_os_str()),
+            ("APPLIO_WEIGHTS_DIR", self.weights.as_os_str()),
+            ("APPLIO_OUTPUTS_DIR", self.outputs.as_os_str()),
             ("PYTHONUNBUFFERED", OsStr::new("1")),
             ("PYTHONIOENCODING", OsStr::new("utf-8")),
         ] {
@@ -356,7 +389,22 @@ impl EngineRuntime {
         spec.env.extend(
             self.environment
                 .iter()
-                .filter(|(key, _)| *key != "PATH")
+                .filter(|(key, _)| {
+                    ![
+                        "PATH",
+                        "APPLIO_ROOT",
+                        "APPLIO_CODE_ROOT",
+                        "APPLIO_CONFIG_DIR",
+                        "APPLIO_BACKEND_ROOT",
+                        "APPLIO_LOGS_DIR",
+                        "APPLIO_MODELS_DIR",
+                        "APPLIO_TRAIN_DIR",
+                        "APPLIO_WEIGHTS_DIR",
+                        "APPLIO_OUTPUTS_DIR",
+                    ]
+                    .into_iter()
+                    .any(|managed| *key == managed)
+                })
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
         crate::gpu_runtime::apply_to_command(self, &mut spec)?;
@@ -397,14 +445,72 @@ impl EngineRuntime {
             return Ok(path);
         }
         let value = value.replace('\\', "/");
-        let (root, relative) = if value == "logs" {
-            (&self.logs, "")
-        } else if let Some(relative) = value.strip_prefix("logs/") {
-            (&self.logs, relative)
-        } else {
-            (&self.data, value.as_str())
-        };
-        Ok(root.join(confined_relative(relative)?))
+        if value == "models" {
+            return Ok(self.models.clone());
+        }
+        if let Some(relative) = value.strip_prefix("models/") {
+            return Ok(self.models.join(confined_relative(relative)?));
+        }
+        if value == "training" {
+            return Ok(self.training.clone());
+        }
+        if let Some(relative) = value.strip_prefix("training/") {
+            return Ok(self.training.join(confined_relative(relative)?));
+        }
+        if value == "weights" {
+            return Ok(self.weights.clone());
+        }
+        if let Some(relative) = value.strip_prefix("weights/") {
+            let relative = confined_relative(relative)?;
+            return Ok(self.weight_path(&relative));
+        }
+        if value == "outputs" {
+            return Ok(self.outputs.clone());
+        }
+        if let Some(relative) = value.strip_prefix("outputs/") {
+            return Ok(self.outputs.join(confined_relative(relative)?));
+        }
+        if value == "logs" {
+            return Ok(self.logs.clone());
+        }
+        if let Some(relative) = value.strip_prefix("logs/") {
+            let relative = confined_relative(relative)?;
+            let data_logs = self.data.join("logs");
+            for root in [&self.models, &self.training, &self.logs, &data_logs] {
+                let candidate = root.join(&relative);
+                if candidate.exists() {
+                    return Ok(candidate);
+                }
+            }
+            return Ok(self.logs.join(relative));
+        }
+        if value == "rvc/models" {
+            return Ok(self.weights.clone());
+        }
+        if let Some(relative) = value.strip_prefix("rvc/models/") {
+            let relative = confined_relative(relative)?;
+            return Ok(self.weight_path(&relative));
+        }
+        if value == "assets/audios" {
+            return Ok(if self.outputs.exists() {
+                self.outputs.clone()
+            } else {
+                self.data.join("assets/audios")
+            });
+        }
+        if let Some(relative) = value.strip_prefix("assets/audios/") {
+            let relative = confined_relative(relative)?;
+            let in_outputs = self.outputs.join(&relative);
+            if in_outputs.exists() {
+                return Ok(in_outputs);
+            }
+            let legacy = self.data.join("assets/audios").join(&relative);
+            if legacy.exists() {
+                return Ok(legacy);
+            }
+            return Ok(in_outputs);
+        }
+        Ok(self.data.join(confined_relative(&value)?))
     }
     pub fn require_file(&self, value: &str) -> Result<PathBuf> {
         let path = self.resolve_user_path(value)?;
@@ -414,8 +520,62 @@ impl EngineRuntime {
         Ok(path)
     }
 
+    /// Resolve a weight path for reading, preferring `runtime.weights/<rel>` and
+    /// falling back to legacy `data/rvc/models/<rel>` for unmigrated installs.
+    pub fn weight_path(&self, relative: impl AsRef<Path>) -> PathBuf {
+        let relative = relative.as_ref();
+        let primary = self.weights.join(relative);
+        if primary.exists() {
+            return primary;
+        }
+        let legacy = self.data.join("rvc/models").join(relative);
+        if legacy.exists() {
+            return legacy;
+        }
+        primary
+    }
+
+    /// Resolve a non-empty weight file, preferring `runtime.weights/<rel>` and
+    /// falling back to legacy `data/rvc/models/<rel>`.
+    pub fn weight_file(&self, relative: impl AsRef<Path>) -> PathBuf {
+        let relative = relative.as_ref();
+        let primary = self.weights.join(relative);
+        if std::fs::metadata(&primary).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+            return primary;
+        }
+        let legacy = self.data.join("rvc/models").join(relative);
+        if std::fs::metadata(&legacy).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+            return legacy;
+        }
+        if primary.exists() {
+            return primary;
+        }
+        if legacy.exists() {
+            return legacy;
+        }
+        primary
+    }
+
+    /// Weight directories to scan (`runtime.weights/<rel>`, plus `data/rvc/models/<rel>` if distinct and present).
+    pub fn weight_dirs(&self, relative: impl AsRef<Path>) -> Vec<PathBuf> {
+        let relative = relative.as_ref();
+        let primary = self.weights.join(relative);
+        let legacy = self.data.join("rvc/models").join(relative);
+        let mut dirs = vec![primary.clone()];
+        let same = match (
+            std::fs::canonicalize(&primary),
+            std::fs::canonicalize(&legacy),
+        ) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => primary == legacy,
+        };
+        if !same && legacy.is_dir() {
+            dirs.push(legacy);
+        }
+        dirs
+    }
+
     pub(crate) fn missing_default_pretrains(&self) -> usize {
-        let root = self.data.join("rvc/models/pretraineds");
         [
             ("hifi-gan", &[32, 40, 48][..]),
             ("refinegan", &[24, 32][..]),
@@ -423,11 +583,11 @@ impl EngineRuntime {
         .into_iter()
         .flat_map(|(vocoder, rates)| {
             rates.iter().flat_map(move |rate| {
-                ["G", "D"].map(|side| format!("{vocoder}/f0{side}{rate}k.pth"))
+                ["G", "D"].map(|side| format!("pretraineds/{vocoder}/f0{side}{rate}k.pth"))
             })
         })
         .filter(|file| {
-            !std::fs::metadata(root.join(file))
+            !std::fs::metadata(self.weight_file(file))
                 .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
         })
         .count()
@@ -458,16 +618,24 @@ impl EngineRuntime {
         relative.to_string_lossy().replace('\\', "/")
     }
 
-    /// Model paths retain the public logs/ alias when models live on another
-    /// drive, keeping library selections and presets portable across restarts.
+    /// Storage paths retain portable models/, training/, weights/, outputs/ or legacy logs/
+    /// aliases when storage roots live on another drive, keeping selections and presets portable.
     pub fn model_relative(&self, target: &Path) -> String {
-        match target.strip_prefix(&self.logs) {
-            Ok(relative) => Path::new("logs")
-                .join(relative)
-                .to_string_lossy()
-                .replace('\\', "/"),
-            Err(_) => self.repo_relative(target),
+        for (prefix, root) in [
+            ("models", &self.models),
+            ("training", &self.training),
+            ("logs", &self.logs),
+            ("weights", &self.weights),
+            ("outputs", &self.outputs),
+        ] {
+            if let Ok(relative) = target.strip_prefix(root) {
+                return Path::new(prefix)
+                    .join(relative)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+            }
         }
+        self.repo_relative(target)
     }
 }
 
@@ -556,5 +724,260 @@ mod tests {
                 .get(OsStr::new("TORCH_FORCE_WEIGHTS_ONLY_LOAD")),
             Some(&OsString::from("0"))
         );
+    }
+
+    #[test]
+    fn runtime_roots_create_split_directories_honor_overrides_and_resolve_legacy_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = root.path().join("backend/applio/rvc/configs");
+        std::fs::create_dir_all(&backend).unwrap();
+        std::fs::write(backend.join("config.py"), "").unwrap();
+        std::fs::create_dir_all(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
+        let data = root.path().join("data");
+        let config = ApiConfig {
+            code_root: root.path().into(),
+            data_root: data.clone(),
+            config_dir: root.path().join("config"),
+        };
+
+        let runtime =
+            EngineRuntime::with_environment(&config, Some("python".into()), Default::default())
+                .unwrap();
+        assert_eq!(runtime.models, data.join("models"));
+        assert_eq!(runtime.training, data.join("training"));
+        assert_eq!(runtime.weights, data.join("weights"));
+        assert_eq!(runtime.outputs, data.join("outputs"));
+        assert_eq!(runtime.logs, data.join("logs"));
+        for dir in [
+            &runtime.models,
+            &runtime.training,
+            &runtime.weights,
+            &runtime.outputs,
+            &runtime.logs,
+            &runtime.uploads,
+        ] {
+            assert!(dir.is_dir(), "{} should exist", dir.display());
+        }
+        assert!(!data.join("rvc/models").exists());
+
+        let spec = runtime.python_command(["-c", "pass"]).unwrap();
+        assert_eq!(
+            spec.env.get(OsStr::new("APPLIO_MODELS_DIR")),
+            Some(&runtime.models.as_os_str().to_owned())
+        );
+        assert_eq!(
+            spec.env.get(OsStr::new("APPLIO_TRAIN_DIR")),
+            Some(&runtime.training.as_os_str().to_owned())
+        );
+        assert_eq!(
+            spec.env.get(OsStr::new("APPLIO_WEIGHTS_DIR")),
+            Some(&runtime.weights.as_os_str().to_owned())
+        );
+        assert_eq!(
+            spec.env.get(OsStr::new("APPLIO_OUTPUTS_DIR")),
+            Some(&runtime.outputs.as_os_str().to_owned())
+        );
+        assert_eq!(
+            spec.env.get(OsStr::new("APPLIO_LOGS_DIR")),
+            Some(&runtime.logs.as_os_str().to_owned())
+        );
+        let worker = runtime.worker_command().unwrap();
+        assert_eq!(
+            worker.env.get(OsStr::new("APPLIO_LOGS_DIR")),
+            Some(&runtime.logs.as_os_str().to_owned())
+        );
+        assert_eq!(
+            worker.env.get(OsStr::new("APPLIO_MODELS_DIR")),
+            Some(&runtime.models.as_os_str().to_owned())
+        );
+
+        let in_logs = runtime.logs.join("shared/voice.pth");
+        let in_training = runtime.training.join("shared/voice.pth");
+        let in_models = runtime.models.join("shared/voice.pth");
+        for path in [&in_logs, &in_training, &in_models] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        std::fs::write(&in_logs, b"legacy").unwrap();
+        assert_eq!(
+            runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
+            in_logs
+        );
+        std::fs::write(&in_training, b"trained").unwrap();
+        assert_eq!(
+            runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
+            in_training
+        );
+        std::fs::write(&in_models, b"model").unwrap();
+        assert_eq!(
+            runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
+            in_models
+        );
+        assert_eq!(
+            runtime
+                .resolve_user_path("models/shared/voice.pth")
+                .unwrap(),
+            in_models
+        );
+        assert_eq!(
+            runtime
+                .resolve_user_path("training/shared/voice.pth")
+                .unwrap(),
+            in_training
+        );
+        assert_eq!(
+            runtime.model_relative(&in_models),
+            "models/shared/voice.pth"
+        );
+        assert_eq!(
+            runtime.model_relative(&in_training),
+            "training/shared/voice.pth"
+        );
+        assert_eq!(runtime.model_relative(&in_logs), "logs/shared/voice.pth");
+
+        let out_wav = runtime.outputs.join("web_output_1.wav");
+        std::fs::write(&out_wav, b"wav").unwrap();
+        assert_eq!(
+            runtime
+                .resolve_user_path("assets/audios/web_output_1.wav")
+                .unwrap(),
+            out_wav
+        );
+        let sample_wav = data.join("assets/audios/sample.wav");
+        std::fs::create_dir_all(sample_wav.parent().unwrap()).unwrap();
+        std::fs::write(&sample_wav, b"sample").unwrap();
+        assert_eq!(
+            runtime
+                .resolve_user_path("assets/audios/sample.wav")
+                .unwrap(),
+            sample_wav
+        );
+        assert!(runtime.resolve_user_path("logs/../secret.txt").is_err());
+        assert!(runtime.resolve_user_path("models/../secret.txt").is_err());
+
+        let ext = root.path().join("external");
+        let mut overrides = crate::app_runtime::Environment::new();
+        overrides.insert("APPLIO_MODELS_DIR".into(), ext.join("m").into());
+        overrides.insert("APPLIO_TRAIN_DIR".into(), "custom_train".into());
+        overrides.insert("APPLIO_WEIGHTS_DIR".into(), ext.join("w").into());
+        overrides.insert("APPLIO_OUTPUTS_DIR".into(), ext.join("o").into());
+        let overridden =
+            EngineRuntime::with_environment(&config, Some("python".into()), overrides).unwrap();
+        assert_eq!(overridden.models, ext.join("m"));
+        assert_eq!(overridden.training, data.join("custom_train"));
+        assert_eq!(overridden.weights, ext.join("w"));
+        assert_eq!(overridden.outputs, ext.join("o"));
+        assert_eq!(overridden.uploads, ext.join("o/_uploads"));
+        assert!(!data.join("rvc/models").exists());
+        let cmd = overridden.python_command(["-c", "pass"]).unwrap();
+        assert_eq!(
+            cmd.env.get(OsStr::new("APPLIO_TRAIN_DIR")),
+            Some(&data.join("custom_train").into_os_string())
+        );
+    }
+
+    #[test]
+    fn weights_fallback_and_startup_migration_preserve_legacy_compatibility() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = root.path().join("backend/applio/rvc/configs");
+        std::fs::create_dir_all(&backend).unwrap();
+        std::fs::write(backend.join("config.py"), "").unwrap();
+        std::fs::create_dir_all(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
+        let data = root.path().join("data");
+        let config_dir = root.path().join("config");
+
+        // Populate pre-v2 install before opening EngineRuntime
+        let pre_voice = data.join("logs/hero/hero.pth");
+        let pre_ckpt = data.join("logs/hero/G_50.pth");
+        let pre_weight = data.join("rvc/models/pretraineds/hifi-gan/f0G32k.pth");
+        let pre_upload = data.join("assets/audios/_uploads/in.wav");
+        for (path, content) in [
+            (&pre_voice, &b"voice"[..]),
+            (&pre_ckpt, &b"gen"[..]),
+            (&pre_weight, &b"g32"[..]),
+            (&pre_upload, &b"wav"[..]),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+
+        let config = ApiConfig {
+            code_root: root.path().into(),
+            data_root: data.clone(),
+            config_dir: config_dir.clone(),
+        };
+        let runtime =
+            EngineRuntime::with_environment(&config, Some("python".into()), Default::default())
+                .unwrap();
+
+        assert!(config_dir.join(crate::storage::LAYOUT_MARKER).is_file());
+        assert_eq!(runtime.uploads, runtime.outputs.join("_uploads"));
+        assert!(runtime.models.join("hero/hero.pth").is_file());
+        assert!(runtime.training.join("hero/G_50.pth").is_file());
+        assert!(runtime
+            .weights
+            .join("pretraineds/hifi-gan/f0G32k.pth")
+            .is_file());
+        assert_eq!(
+            std::fs::read(runtime.weights.join("pretraineds/hifi-gan/f0G32k.pth")).unwrap(),
+            b"g32"
+        );
+        assert!(!data.join("rvc/models").exists());
+        assert!(runtime.uploads.join("in.wav").is_file());
+
+        // Legacy weight fallback after marker exists when rvc/models is an unmigrated directory
+        let legacy_only = data.join("rvc/models/pretraineds/hifi-gan/f0D32k.pth");
+        std::fs::create_dir_all(legacy_only.parent().unwrap()).unwrap();
+        std::fs::write(&legacy_only, b"legacy-d32").unwrap();
+        assert_eq!(
+            runtime.weight_file("pretraineds/hifi-gan/f0D32k.pth"),
+            legacy_only
+        );
+        assert_eq!(
+            runtime
+                .resolve_user_path("weights/pretraineds/hifi-gan/f0D32k.pth")
+                .unwrap(),
+            legacy_only
+        );
+        assert_eq!(
+            runtime
+                .resolve_user_path("rvc/models/pretraineds/hifi-gan/f0G32k.pth")
+                .unwrap(),
+            runtime.weights.join("pretraineds/hifi-gan/f0G32k.pth")
+        );
+        // 10 total default pretrains minus 2 present (1 in weights, 1 in legacy fallback) = 8 missing
+        assert_eq!(runtime.missing_default_pretrains(), 8);
+
+        // When weights/ also gets the file, weights/ wins over legacy rvc/models/
+        let primary_d32 = runtime.weights.join("pretraineds/hifi-gan/f0D32k.pth");
+        std::fs::write(&primary_d32, b"primary-d32").unwrap();
+        assert_eq!(
+            runtime.weight_file("pretraineds/hifi-gan/f0D32k.pth"),
+            primary_d32
+        );
+        assert_eq!(
+            runtime.weight_dirs("pretraineds/hifi-gan"),
+            vec![
+                runtime.weights.join("pretraineds/hifi-gan"),
+                data.join("rvc/models/pretraineds/hifi-gan"),
+            ]
+        );
+
+        // Re-opening after resolving conflicts migrates leftover files and prunes rvc/models without a link
+        std::fs::remove_file(&legacy_only).unwrap();
+        std::fs::write(
+            data.join("rvc/models/pretraineds/hifi-gan/f0G48k.pth"),
+            b"leftover-g48",
+        )
+        .unwrap();
+        let reopened =
+            EngineRuntime::with_environment(&config, Some("python".into()), Default::default())
+                .unwrap();
+        assert_eq!(
+            std::fs::read(reopened.weights.join("pretraineds/hifi-gan/f0G48k.pth")).unwrap(),
+            b"leftover-g48"
+        );
+        assert!(!data.join("rvc/models").exists());
     }
 }

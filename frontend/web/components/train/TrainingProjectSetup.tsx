@@ -142,7 +142,7 @@ export default function TrainingProjectSetup({ controls }: { controls: TrainingP
       <div className="flex items-center justify-between gap-2 flex-wrap field-help border-t border-[var(--border)] pt-3">
         <span className="min-w-0 wrap-anywhere">{gpuInfo || t("Detecting GPU acceleration…")}</span>
         <span className="min-w-0 wrap-anywhere">
-          {t("Output saved to")} <code>logs/{modelName || "…"}/</code>
+          {t("Output saved to")} <code>training/{modelName || "…"}/</code>
         </span>
       </div>
       {error && (

@@ -13,13 +13,20 @@ now_dir = os.getcwd()
 if now_dir not in sys.path:
     sys.path.insert(0, now_dir)
 
-from uvr import models as catalog
+from uvr import OUTPUT_MODELS_DIRNAME, models as catalog, uvr_models_dir, uvr_outputs_dir
 
 
 def _engine():
-    from uvr.separator import OUTPUT_MODELS_DIRNAME, separate_stems
+    from uvr.separator import separate_stems
 
     return OUTPUT_MODELS_DIRNAME, separate_stems
+
+
+def _rel_or_abs(path, start):
+    try:
+        return os.path.relpath(path, start).replace("\\", "/")
+    except ValueError:
+        return os.path.abspath(path).replace("\\", "/")
 
 
 logging.basicConfig(level=logging.INFO, format="[uvr] %(message)s")
@@ -209,7 +216,7 @@ def main():
         )
 
     repo_root = os.getcwd()
-    output_dir = args.output_dir or os.path.join(repo_root, "assets", "audios", "uvr")
+    output_dir = args.output_dir or uvr_outputs_dir(repo_root)
     os.makedirs(output_dir, exist_ok=True)
 
     resolved = catalog.resolve(args.model)
@@ -286,8 +293,25 @@ def main():
         use_gpu = True
     else:
         parser.error("--device must be 'auto', 'cpu' or a CUDA index")
-    OUTPUT_MODELS_DIRNAME, separate_stems = _engine()
-    models_dir = os.path.join(repo_root, OUTPUT_MODELS_DIRNAME, resolved.key)
+    _, separate_stems = _engine()
+    primary_dir = os.path.join(uvr_models_dir(repo_root), resolved.key)
+    legacy_dir = os.path.join(repo_root, OUTPUT_MODELS_DIRNAME, resolved.key)
+    if (
+        primary_dir != legacy_dir
+        and not all(
+            os.path.isfile(os.path.join(primary_dir, fn))
+            and os.path.getsize(os.path.join(primary_dir, fn)) > 0
+            for fn, _ in resolved.files
+        )
+        and all(
+            os.path.isfile(os.path.join(legacy_dir, fn))
+            and os.path.getsize(os.path.join(legacy_dir, fn)) > 0
+            for fn, _ in resolved.files
+        )
+    ):
+        models_dir = legacy_dir
+    else:
+        models_dir = primary_dir
     stems = separate_stems(
         input_path=args.input_path,
         model_key=args.model,
@@ -305,10 +329,7 @@ def main():
             "Separation produced no output files — see errors above."
         )
         sys.exit(1)
-    rel = {
-        name: os.path.relpath(path, repo_root).replace("\\", "/")
-        for name, path in stems.items()
-    }
+    rel = {name: _rel_or_abs(path, repo_root) for name, path in stems.items()}
     lowered = {name.lower(): path for name, path in rel.items()}
     want = (resolved.target or "").lower()
     primary = lowered.get(want, next(iter(rel.values()), None))

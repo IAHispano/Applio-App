@@ -19,9 +19,11 @@ def main():
     if args.vocoder and not args.sample_rate:
         parser.error("--sample-rate is required with --vocoder")
 
-    root = Path(__file__).resolve().parents[3]
+    root = Path(os.environ.get("APPLIO_CODE_ROOT") or Path(__file__).resolve().parents[3])
     backend = Path(os.environ.get("APPLIO_BACKEND_ROOT") or root / "backend/applio")
-    sys.path.insert(0, str(backend))
+    for entry in (str(backend), str(root)):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
     from rvc.lib.tools import prerequisites_download as downloader
 
     # Avoid starting every large transfer at once on limited connections.

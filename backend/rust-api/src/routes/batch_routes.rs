@@ -381,7 +381,11 @@ async fn run(
                 };
                 let file = final_output(&engine,&wav,&string(selected,"exportFormat"),&response,&["outputPath"])?;
                 // Batch download records always contain an absolute filename.
-                Ok(path_string(&engine.runtime.data.join(file)))
+                let resolved = engine
+                    .runtime
+                    .resolve_user_path(&file)
+                    .unwrap_or_else(|_| engine.runtime.data.join(&file));
+                Ok(path_string(&resolved))
             }.await;
             if token.is_cancelled() {
                 bail!("Stopped by user");

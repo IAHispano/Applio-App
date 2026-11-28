@@ -38,6 +38,7 @@ pub fn router(engine: Arc<NativeEngine>) -> Router {
         .route("/api/models/dashboard", get(dashboard))
         .route("/api/models/inspect", post(inspect))
         .route("/api/models/preload", post(preload))
+        .route("/api/models/publish", post(publish))
         .route("/api/models/speakers", get(speakers))
         .route("/api/models/{name}", delete(remove))
         .with_state(Arc::new(Models {
@@ -105,12 +106,62 @@ pub(crate) fn scan(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     }
     Ok((models, indexes))
 }
+pub(crate) fn scan_runtime(runtime: &EngineRuntime) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut seen_roots = std::collections::HashSet::new();
+    let mut seen_files = std::collections::HashSet::new();
+    let (mut models, mut indexes) = (Vec::new(), Vec::new());
+    for root in [&runtime.models, &runtime.training, &runtime.logs] {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        if !seen_roots.insert(key) {
+            continue;
+        }
+        let (found_models, found_indexes) = scan(root)?;
+        for model in found_models {
+            let key = std::fs::canonicalize(&model).unwrap_or_else(|_| model.clone());
+            if seen_files.insert(key) {
+                models.push(model);
+            }
+        }
+        for index in found_indexes {
+            let key = std::fs::canonicalize(&index).unwrap_or_else(|_| index.clone());
+            if seen_files.insert(key) {
+                indexes.push(index);
+            }
+        }
+    }
+    Ok((models, indexes))
+}
 fn visit_samples(runtime: &EngineRuntime, visit: &mut impl FnMut(&Path, &OsStr)) -> Result<()> {
-    visit_files(
-        &runtime.data.join("assets/audios"),
-        uploads::AUDIO_EXTENSIONS,
-        visit,
-    )
+    let mut seen_roots = std::collections::HashSet::new();
+    let mut seen_files = std::collections::HashSet::new();
+    let uploads =
+        std::fs::canonicalize(&runtime.uploads).unwrap_or_else(|_| runtime.uploads.clone());
+    let legacy = runtime.data.join("assets/audios");
+    for root in [&runtime.outputs, &legacy] {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        if !seen_roots.insert(key) {
+            continue;
+        }
+        visit_files(root, uploads::AUDIO_EXTENSIONS, &mut |folder, name| {
+            let folder_canon =
+                std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+            if folder_canon == uploads || folder_canon.starts_with(&uploads) {
+                return;
+            }
+            if folder
+                .components()
+                .any(|part| part.as_os_str().eq_ignore_ascii_case("_uploads"))
+            {
+                return;
+            }
+            let full = folder.join(name);
+            let file_key = std::fs::canonicalize(&full).unwrap_or_else(|_| full);
+            if seen_files.insert(file_key) {
+                visit(folder, name);
+            }
+        })?;
+    }
+    Ok(())
 }
 
 fn sample_paths(runtime: &EngineRuntime) -> Result<Vec<String>> {
@@ -152,7 +203,7 @@ struct VoiceLists {
 }
 
 fn voice_lists(runtime: &EngineRuntime) -> Result<VoiceLists> {
-    let (models, indexes) = scan(&runtime.logs)?;
+    let (models, indexes) = scan_runtime(runtime)?;
     Ok(VoiceLists {
         models: relative_paths(runtime, models),
         indexes: relative_paths(runtime, indexes),
@@ -291,9 +342,11 @@ fn library_models(
             .transpose()?
             .unzip();
         let relative = runtime.model_relative(&model);
-        let folder = parent
-            .context("Model has no parent folder")?
-            .strip_prefix(&runtime.logs)?
+        let parent = parent.context("Model has no parent folder")?;
+        let folder = [&runtime.models, &runtime.training, &runtime.logs]
+            .into_iter()
+            .find_map(|root| parent.strip_prefix(root).ok())
+            .unwrap_or(parent)
             .to_string_lossy()
             .replace('\\', "/");
         results.push(LibraryModel {
@@ -315,7 +368,7 @@ fn library_models(
 }
 
 fn model_library(runtime: &EngineRuntime) -> Result<ModelLibrary> {
-    let (models, indexes) = scan(&runtime.logs)?;
+    let (models, indexes) = scan_runtime(runtime)?;
     let limit = models.len();
     Ok(ModelLibrary {
         models: library_models(runtime, models, &indexes, limit)?,
@@ -323,7 +376,7 @@ fn model_library(runtime: &EngineRuntime) -> Result<ModelLibrary> {
 }
 
 fn model_dashboard(runtime: &EngineRuntime) -> Result<ModelDashboard> {
-    let (models, indexes) = scan(&runtime.logs)?;
+    let (models, indexes) = scan_runtime(runtime)?;
     let mut audio_count = 0;
     visit_samples(runtime, &mut |_, _| audio_count += 1)?;
     Ok(ModelDashboard {
@@ -740,12 +793,46 @@ fn remove_target(logs: &Path, target: &Path) -> Result<(), Error> {
     }
     remove_model_file(logs, target).map_err(Error::internal)
 }
+fn delete_target(runtime: &EngineRuntime, name: &str) -> Result<(PathBuf, PathBuf)> {
+    let normalized = name.replace('\\', "/");
+    if Path::new(name).is_absolute() {
+        for root in [&runtime.models, &runtime.training, &runtime.logs] {
+            if let Ok(target) = delete_path(root, name) {
+                return Ok((root.clone(), target));
+            }
+        }
+        bail!("Invalid model path: escapes models directory");
+    }
+    if let Some(relative) = normalized.strip_prefix("models/") {
+        return Ok((
+            runtime.models.clone(),
+            delete_path(&runtime.models, relative)?,
+        ));
+    }
+    if let Some(relative) = normalized.strip_prefix("training/") {
+        return Ok((
+            runtime.training.clone(),
+            delete_path(&runtime.training, relative)?,
+        ));
+    }
+    let relative = normalized.strip_prefix("logs/").unwrap_or(&normalized);
+    for root in [&runtime.models, &runtime.training, &runtime.logs] {
+        let candidate = delete_path(root, relative)?;
+        if candidate.exists() {
+            return Ok((root.clone(), candidate));
+        }
+    }
+    Ok((
+        runtime.models.clone(),
+        delete_path(&runtime.models, relative)?,
+    ))
+}
 async fn remove(
     State(state): State<Arc<Models>>,
     RoutePath(name): RoutePath<String>,
 ) -> Result<Json<Value>, Error> {
-    let logs = state.engine.runtime.logs.clone();
-    let target = delete_path(&logs, &name)?;
+    let runtime = state.engine.runtime.clone();
+    let (_, target) = delete_target(&runtime, &name)?;
     let removed = target.clone();
     let display = name.clone();
     tokio::task::spawn_blocking(move || -> Result<(), Error> {
@@ -756,14 +843,369 @@ async fn remove(
             ));
         }
         // Recheck immediately before removing anything.
-        let target = delete_path(&logs, &path_string(&target))?;
-        remove_target(&logs, &target)?;
+        let (root, target) = delete_target(&runtime, &path_string(&target))?;
+        remove_target(&root, &target)?;
         Ok(())
     })
     .await
     .map_err(Error::internal)??;
     state.cache.invalidate(&removed);
     Ok(Json(json!({"ok":true,"message":format!("Deleted {name}")})))
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublishResponse {
+    ok: bool,
+    pth_path: String,
+    index_path: Option<String>,
+}
+
+fn validate_folder_name(raw: &str, field: &str) -> Result<String, Error> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::input(format!("{field} is required")));
+    }
+    let mut components = Path::new(trimmed).components();
+    if trimmed.contains(['/', '\\', ':', '\0'])
+        || !matches!(components.next(), Some(Component::Normal(_)))
+        || components.next().is_some()
+    {
+        return Err(Error::input(format!("Invalid {field}")));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn confined_file_in_folder(root: &Path, folder_name: &str, candidate: &Path) -> Result<bool> {
+    if !root.exists() {
+        return Ok(false);
+    }
+    let meta = match std::fs::symlink_metadata(candidate) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Ok(false);
+    }
+    let folder = root.join(folder_name);
+    let folder_meta = match std::fs::symlink_metadata(&folder) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if folder_meta.file_type().is_symlink() || !folder_meta.is_dir() {
+        return Ok(false);
+    }
+    let canon_root = std::fs::canonicalize(root)?;
+    let canon_folder = std::fs::canonicalize(&folder)?;
+    let canon_file = std::fs::canonicalize(candidate)?;
+    Ok(canon_folder.starts_with(&canon_root) && canon_file.starts_with(&canon_folder))
+}
+
+fn resolve_publish_pth(
+    runtime: &EngineRuntime,
+    model_name: &str,
+    pth_path: Option<&str>,
+) -> Result<(PathBuf, PathBuf), Error> {
+    let source_roots = [&runtime.training, &runtime.logs];
+    let Some(raw) = pth_path.map(str::trim).filter(|value| !value.is_empty()) else {
+        for root in source_roots {
+            let folder = root.join(model_name);
+            if !folder.is_dir() {
+                continue;
+            }
+            if let Some(best) = crate::training_artifacts::best_checkpoint(&folder, model_name)
+                .map_err(Error::internal)?
+            {
+                if confined_file_in_folder(root, model_name, &best).map_err(Error::internal)? {
+                    return Ok((root.clone(), best));
+                }
+            }
+        }
+        return Err(Error(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("No publishable checkpoint found for {model_name}")}),
+        ));
+    };
+
+    let normalized = raw.replace('\\', "/");
+    if normalized.contains('\0') || Path::new(&normalized).is_absolute() {
+        return Err(Error::input(
+            "pthPath must be a relative path under training/ or logs/",
+        ));
+    }
+    if normalized.starts_with("models/")
+        || normalized.starts_with("weights/")
+        || normalized.starts_with("outputs/")
+    {
+        return Err(Error::input("pthPath must be under training/ or logs/"));
+    }
+    let stripped = normalized
+        .strip_prefix("training/")
+        .or_else(|| normalized.strip_prefix("logs/"))
+        .unwrap_or(&normalized);
+
+    let mut clean_parts = Vec::new();
+    for component in Path::new(stripped).components() {
+        match component {
+            Component::Normal(part) => clean_parts.push(part.to_string_lossy().into_owned()),
+            _ => return Err(Error::input("Invalid pthPath")),
+        }
+    }
+    if clean_parts.is_empty() {
+        return Err(Error::input("Invalid pthPath"));
+    }
+    let relative = if clean_parts.len() == 1 {
+        PathBuf::from(model_name).join(&clean_parts[0])
+    } else {
+        if clean_parts[0] != model_name {
+            return Err(Error::input(
+                "pthPath must belong to the requested modelName",
+            ));
+        }
+        clean_parts.iter().collect::<PathBuf>()
+    };
+
+    let file_name = relative.file_name().unwrap_or_default().to_string_lossy();
+    if !Path::new(file_name.as_ref())
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pth"))
+    {
+        return Err(Error::input("Only .pth checkpoints can be published"));
+    }
+    if file_name.starts_with("G_") || file_name.starts_with("D_") {
+        return Err(Error::input(
+            "Training checkpoints (G_/D_) cannot be published",
+        ));
+    }
+
+    for root in source_roots {
+        let candidate = root.join(&relative);
+        if candidate.exists() {
+            if !confined_file_in_folder(root, model_name, &candidate).map_err(Error::internal)?
+                || candidate.metadata().map_err(Error::internal)?.len() == 0
+            {
+                return Err(Error::input("Invalid checkpoint file"));
+            }
+            return Ok((root.clone(), candidate));
+        }
+    }
+    Err(Error(
+        StatusCode::NOT_FOUND,
+        json!({"error":format!("Checkpoint not found: {raw}")}),
+    ))
+}
+
+fn atomic_copy_file(source: &Path, destination: &Path) -> Result<()> {
+    let parent = destination
+        .parent()
+        .context("Publish destination has no parent folder")?;
+    std::fs::create_dir_all(parent)?;
+    if destination.exists() && std::fs::canonicalize(source)? == std::fs::canonicalize(destination)?
+    {
+        return Ok(());
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut std::fs::File::open(source)?, &mut staged)?;
+    staged.as_file().sync_all()?;
+    let temp_path = staged.into_temp_path();
+    let result = crate::storage::replace_file(&temp_path, destination);
+    let _ = temp_path.close();
+    result?;
+    Ok(())
+}
+
+fn first_usable_index_in_dir(
+    root: &Path,
+    folder_name: &str,
+    directory: &Path,
+) -> Result<Option<PathBuf>> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut indexes = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("index"))
+            && !name.to_ascii_lowercase().contains("trained")
+            && confined_file_in_folder(root, folder_name, &path)?
+            && path.metadata()?.len() > 0
+        {
+            indexes.push(path);
+        }
+    }
+    indexes.sort_unstable();
+    Ok(indexes.into_iter().next())
+}
+
+fn find_companion_index(
+    runtime: &EngineRuntime,
+    source_root: &Path,
+    source_dir: &Path,
+    model_name: &str,
+    target_name: &str,
+    dest_dir: &Path,
+) -> Result<Option<PathBuf>> {
+    let expected = format!("{model_name}.index");
+    let direct_candidates = [
+        (source_root, model_name, source_dir.join(&expected)),
+        (
+            &runtime.training,
+            model_name,
+            runtime.training.join(model_name).join(&expected),
+        ),
+        (
+            &runtime.logs,
+            model_name,
+            runtime.logs.join(model_name).join(&expected),
+        ),
+    ];
+    for (root, folder, candidate) in direct_candidates {
+        if confined_file_in_folder(root, folder, &candidate)? && candidate.metadata()?.len() > 0 {
+            return Ok(Some(candidate));
+        }
+    }
+    if let Some(found) = first_usable_index_in_dir(source_root, model_name, source_dir)? {
+        return Ok(Some(found));
+    }
+    let model_root_candidates = [
+        (
+            &runtime.models,
+            model_name,
+            runtime.models.join(model_name).join(&expected),
+        ),
+        (
+            &runtime.models,
+            target_name,
+            dest_dir.join(format!("{target_name}.index")),
+        ),
+    ];
+    for (root, folder, candidate) in model_root_candidates {
+        if confined_file_in_folder(root, folder, &candidate)? && candidate.metadata()?.len() > 0 {
+            return Ok(Some(candidate));
+        }
+    }
+    first_usable_index_in_dir(&runtime.models, target_name, dest_dir)
+}
+
+fn publish_model(
+    runtime: &EngineRuntime,
+    raw_model_name: &str,
+    raw_pth_path: Option<&str>,
+    raw_target_name: Option<&str>,
+) -> Result<(PublishResponse, PathBuf), Error> {
+    let model_name = validate_folder_name(raw_model_name, "modelName")?;
+    let target_name = match raw_target_name
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(target) => validate_folder_name(target, "targetName")?,
+        None => model_name.clone(),
+    };
+    let (source_root, source_pth) = resolve_publish_pth(runtime, &model_name, raw_pth_path)?;
+    let source_dir = source_pth
+        .parent()
+        .context("Checkpoint has no parent directory")
+        .map_err(Error::internal)?;
+
+    std::fs::create_dir_all(&runtime.models).map_err(Error::internal)?;
+    let dest_dir = runtime.models.join(&target_name);
+    if let Ok(meta) = std::fs::symlink_metadata(&dest_dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(Error::input("Invalid destination model folder"));
+        }
+    }
+    std::fs::create_dir_all(&dest_dir).map_err(Error::internal)?;
+    let canon_models = std::fs::canonicalize(&runtime.models).map_err(Error::internal)?;
+    let canon_dest = std::fs::canonicalize(&dest_dir).map_err(Error::internal)?;
+    if !canon_dest.starts_with(&canon_models) {
+        return Err(Error::input("Destination folder escapes models directory"));
+    }
+
+    let pth_filename = source_pth
+        .file_name()
+        .context("Checkpoint has no filename")
+        .map_err(Error::internal)?;
+    let dest_pth = dest_dir.join(pth_filename);
+    atomic_copy_file(&source_pth, &dest_pth).map_err(Error::internal)?;
+
+    let index_path = if let Some(source_index) = find_companion_index(
+        runtime,
+        &source_root,
+        source_dir,
+        &model_name,
+        &target_name,
+        &dest_dir,
+    )
+    .map_err(Error::internal)?
+    {
+        let idx_filename = source_index
+            .file_name()
+            .context("Index has no filename")
+            .map_err(Error::internal)?;
+        let dest_index = dest_dir.join(idx_filename);
+        atomic_copy_file(&source_index, &dest_index).map_err(Error::internal)?;
+        Some(runtime.model_relative(&dest_index))
+    } else {
+        None
+    };
+
+    for (root, candidate) in [
+        (&source_root, source_dir.join("model_info.json")),
+        (
+            &runtime.training,
+            runtime.training.join(&model_name).join("model_info.json"),
+        ),
+        (
+            &runtime.logs,
+            runtime.logs.join(&model_name).join("model_info.json"),
+        ),
+    ] {
+        if confined_file_in_folder(root, &model_name, &candidate).map_err(Error::internal)? {
+            atomic_copy_file(&candidate, &dest_dir.join("model_info.json"))
+                .map_err(Error::internal)?;
+            break;
+        }
+    }
+
+    Ok((
+        PublishResponse {
+            ok: true,
+            pth_path: runtime.model_relative(&dest_pth),
+            index_path,
+        },
+        dest_pth,
+    ))
+}
+
+async fn publish(
+    State(state): State<Arc<Models>>,
+    request: Request,
+) -> Result<Json<PublishResponse>, Error> {
+    let input = uploads::parse(request, &state.engine.runtime.uploads, &[]).await?;
+    let model_name = string(&input.body, "modelName");
+    let pth_path = string(&input.body, "pthPath");
+    let target_name = string(&input.body, "targetName");
+    let runtime = state.engine.runtime.clone();
+    let (response, dest_pth) = tokio::task::spawn_blocking(move || {
+        publish_model(
+            &runtime,
+            &model_name,
+            (!pth_path.trim().is_empty()).then_some(pth_path.as_str()),
+            (!target_name.trim().is_empty()).then_some(target_name.as_str()),
+        )
+    })
+    .await
+    .map_err(Error::internal)??;
+    state.cache.invalidate(&dest_pth);
+    Ok(Json(response))
 }
 const INSPECT_CODE:&str="import sys,json; from rvc.lib.tools.inspect_checkpoint import inspect_checkpoint; print('APPLIO_JSON:'+json.dumps(inspect_checkpoint(sys.argv[1])))";
 #[cfg(test)]
@@ -820,18 +1262,20 @@ mod tests {
                 )
                 .unwrap();
         }
-        write(&runtime.data.join("assets/audios/sample.wav"));
-        write(&runtime.data.join("assets/audios/nested/upper.MP3"));
-        write(&runtime.data.join("assets/audios/.ONNX-CACHE/ignored.wav"));
-        write(
-            &runtime
-                .data
-                .join("assets/audios/.Onnx-Export-12/ignored.wav"),
-        );
-        write(&runtime.data.join("assets/audios/ignored.jpg"));
+        write(&runtime.outputs.join("sample.wav"));
+        write(&runtime.outputs.join("nested/upper.MP3"));
+        write(&runtime.uploads.join("temp_upload.wav"));
+        write(&runtime.outputs.join(".ONNX-CACHE/ignored.wav"));
+        write(&runtime.outputs.join(".Onnx-Export-12/ignored.wav"));
+        write(&runtime.outputs.join("ignored.jpg"));
+        write(&runtime.data.join("assets/audios/legacy_clip.flac"));
         assert_eq!(
             sample_paths(&runtime).unwrap(),
-            ["assets/audios/nested/upper.MP3", "assets/audios/sample.wav"]
+            [
+                "assets/audios/legacy_clip.flac",
+                "outputs/nested/upper.MP3",
+                "outputs/sample.wav",
+            ]
         );
 
         let library = model_library(&runtime).unwrap();
@@ -857,7 +1301,7 @@ mod tests {
 
         let dashboard = model_dashboard(&runtime).unwrap();
         assert_eq!(dashboard.model_count, 5);
-        assert_eq!(dashboard.audio_count, 2);
+        assert_eq!(dashboard.audio_count, 3);
         assert_eq!(dashboard.recent_models.len(), 4);
         assert_eq!(dashboard.recent_models[0].pth_path, "logs/plain.pth");
         assert_eq!(
@@ -922,5 +1366,255 @@ mod tests {
         assert_eq!(error.0, StatusCode::BAD_REQUEST);
         assert!(first.exists());
         assert!(second.exists());
+    }
+
+    #[test]
+    fn library_and_delete_cover_models_training_and_legacy_logs_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/config_template.json"), "{}").unwrap();
+        write(&root.join("backend/applio/rvc/configs/config.py"));
+        let runtime = EngineRuntime::open(&crate::ApiConfig {
+            code_root: root.into(),
+            data_root: root.join("data"),
+            config_dir: root.join("config"),
+        })
+        .unwrap();
+
+        let imported = runtime.models.join("aria/aria.pth");
+        let imported_index = runtime.models.join("aria/aria.index");
+        let trained = runtime.training.join("nova/nova_20e_200s.pth");
+        let legacy = runtime.logs.join("classic/classic.pth");
+        for path in [&imported, &imported_index, &trained, &legacy] {
+            write(path);
+        }
+
+        let library = model_library(&runtime).unwrap();
+        let by_id: HashMap<_, _> = library
+            .models
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect();
+        assert_eq!(by_id.len(), 3);
+        assert_eq!(by_id["models/aria/aria.pth"].folder, "aria");
+        assert_eq!(
+            by_id["models/aria/aria.pth"].index_path.as_deref(),
+            Some("models/aria/aria.index")
+        );
+        assert_eq!(by_id["training/nova/nova_20e_200s.pth"].folder, "nova");
+        assert_eq!(by_id["logs/classic/classic.pth"].folder, "classic");
+
+        let (del_root, target) = delete_target(&runtime, "logs/aria/aria.pth").unwrap();
+        assert_eq!(del_root, runtime.models);
+        remove_model_file(&del_root, &target).unwrap();
+        assert!(!imported.exists());
+        assert!(!imported_index.exists());
+        assert!(!runtime.models.join("aria").exists());
+
+        let (del_root, target) = delete_target(&runtime, "models/aria/aria.pth").unwrap();
+        assert_eq!(del_root, runtime.models);
+        assert!(!target.exists());
+        assert!(delete_target(&runtime, "models/../../escape.pth").is_err());
+    }
+
+    fn test_runtime(root: &Path) -> EngineRuntime {
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/config_template.json"), "{}").unwrap();
+        write(&root.join("backend/applio/rvc/configs/config.py"));
+        EngineRuntime::open(&crate::ApiConfig {
+            code_root: root.into(),
+            data_root: root.join("data"),
+            config_dir: root.join("config"),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn publish_picks_highest_epoch_copies_companions_and_keeps_training_originals() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+
+        let train_dir = runtime.training.join("nova");
+        fs::create_dir_all(&train_dir).unwrap();
+        fs::write(train_dir.join("G_200.pth"), b"gen").unwrap();
+        fs::write(train_dir.join("D_200.pth"), b"disc").unwrap();
+        fs::write(train_dir.join("nova_10e_100s.pth"), b"early").unwrap();
+        fs::write(train_dir.join("nova_50e_500s.pth"), b"best-epoch").unwrap();
+        fs::write(train_dir.join("nova.pth"), b"plain").unwrap();
+        fs::write(train_dir.join("nova.index"), b"faiss-index").unwrap();
+        fs::write(train_dir.join("trained_IVF.index"), b"train-only-index").unwrap();
+        fs::write(train_dir.join("model_info.json"), br#"{"speakers_id":1}"#).unwrap();
+
+        let (res, dest_pth) = publish_model(&runtime, "nova", None, None)
+            .unwrap_or_else(|e| panic!("publish failed ({}): {}", e.0, e.1));
+        assert_eq!(
+            res,
+            PublishResponse {
+                ok: true,
+                pth_path: "models/nova/nova_50e_500s.pth".into(),
+                index_path: Some("models/nova/nova.index".into()),
+            }
+        );
+        assert_eq!(dest_pth, runtime.models.join("nova/nova_50e_500s.pth"));
+        assert_eq!(fs::read(&dest_pth).unwrap(), b"best-epoch");
+        assert_eq!(
+            fs::read(runtime.models.join("nova/nova.index")).unwrap(),
+            b"faiss-index"
+        );
+        assert_eq!(
+            fs::read_to_string(runtime.models.join("nova/model_info.json")).unwrap(),
+            r#"{"speakers_id":1}"#
+        );
+        assert!(!runtime.models.join("nova/trained_IVF.index").exists());
+
+        // Originals in training/ remain untouched
+        assert!(train_dir.join("nova_50e_500s.pth").is_file());
+        assert!(train_dir.join("nova.index").is_file());
+        assert!(train_dir.join("model_info.json").is_file());
+    }
+
+    #[test]
+    fn publish_supports_explicit_pth_logs_fallback_custom_target_and_models_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+
+        // Legacy checkpoint in logs/, existing index in models/<modelName>/
+        let legacy_dir = runtime.logs.join("classic");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(legacy_dir.join("classic_20e_80s.pth"), b"v1").unwrap();
+
+        let existing_model_dir = runtime.models.join("classic");
+        fs::create_dir_all(&existing_model_dir).unwrap();
+        fs::write(existing_model_dir.join("classic.index"), b"migrated-index").unwrap();
+
+        let (res, _) = publish_model(
+            &runtime,
+            "classic",
+            Some("logs/classic/classic_20e_80s.pth"),
+            Some("classic-release"),
+        )
+        .unwrap_or_else(|e| panic!("publish failed ({}): {}", e.0, e.1));
+        assert_eq!(
+            res,
+            PublishResponse {
+                ok: true,
+                pth_path: "models/classic-release/classic_20e_80s.pth".into(),
+                index_path: Some("models/classic-release/classic.index".into()),
+            }
+        );
+        assert_eq!(
+            fs::read(runtime.models.join("classic-release/classic_20e_80s.pth")).unwrap(),
+            b"v1"
+        );
+        assert_eq!(
+            fs::read(runtime.models.join("classic-release/classic.index")).unwrap(),
+            b"migrated-index"
+        );
+
+        // Atomic replacement when re-publishing an updated checkpoint
+        fs::write(legacy_dir.join("classic_20e_80s.pth"), b"v2-updated").unwrap();
+        let (res2, _) = publish_model(
+            &runtime,
+            "classic",
+            Some("logs/classic/classic_20e_80s.pth"),
+            Some("classic-release"),
+        )
+        .unwrap_or_else(|e| panic!("publish failed ({}): {}", e.0, e.1));
+        assert_eq!(res2.pth_path, "models/classic-release/classic_20e_80s.pth");
+        assert_eq!(
+            fs::read(runtime.models.join("classic-release/classic_20e_80s.pth")).unwrap(),
+            b"v2-updated"
+        );
+    }
+
+    #[test]
+    fn publish_rejects_training_state_checkpoints_and_invalid_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+
+        let train_dir = runtime.training.join("hero");
+        fs::create_dir_all(&train_dir).unwrap();
+        fs::write(train_dir.join("G_2333333.pth"), b"gen").unwrap();
+        fs::write(train_dir.join("D_2333333.pth"), b"disc").unwrap();
+        fs::write(train_dir.join("hero.index"), b"idx").unwrap();
+
+        // Only G_/D_ exist -> auto-pick returns 404
+        let auto_err = publish_model(&runtime, "hero", None, None).unwrap_err();
+        assert_eq!(auto_err.0, StatusCode::NOT_FOUND);
+
+        // Explicit G_ or D_ -> 400 Bad Request
+        for bad in [
+            "training/hero/G_2333333.pth",
+            "training/hero/D_2333333.pth",
+            "training/hero/hero.index",
+            "training/other/other.pth",
+            "training/hero/../escape.pth",
+            "models/hero/hero.pth",
+        ] {
+            let err = publish_model(&runtime, "hero", Some(bad), None).unwrap_err();
+            assert_eq!(err.0, StatusCode::BAD_REQUEST, "expected 400 for {bad}");
+        }
+
+        for bad_name in ["", "../escape", "nested/name", "."] {
+            let err = publish_model(&runtime, bad_name, None, None).unwrap_err();
+            assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[tokio::test]
+    async fn publish_route_validates_json_and_returns_model_relative_paths() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        struct Ready;
+        impl crate::engine::Readiness for Ready {
+            fn require(
+                &self,
+                _: bool,
+                _: crate::scheduler::Scheduler,
+                _: CancellationToken,
+            ) -> futures_util::future::BoxFuture<'_, Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+        let train_dir = runtime.training.join("echo");
+        fs::create_dir_all(&train_dir).unwrap();
+        fs::write(train_dir.join("echo_100e_400s.pth"), b"weights").unwrap();
+        fs::write(train_dir.join("echo.index"), b"index").unwrap();
+
+        let engine = NativeEngine::open(runtime.clone(), Arc::new(Ready)).unwrap();
+        let app = router(engine);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/models/publish")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"modelName":"echo"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let json_body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json_body,
+            json!({
+                "ok": true,
+                "pthPath": "models/echo/echo_100e_400s.pth",
+                "indexPath": "models/echo/echo.index"
+            })
+        );
+        assert!(runtime.models.join("echo/echo_100e_400s.pth").is_file());
+        assert!(runtime.models.join("echo/echo.index").is_file());
     }
 }

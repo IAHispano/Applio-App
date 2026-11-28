@@ -88,3 +88,48 @@ pub fn index(directory: &Path, name: &str) -> Result<PathBuf> {
     }
     Ok(file)
 }
+pub fn best_checkpoint(directory: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() || entry.metadata()?.len() == 0 {
+            continue;
+        }
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if !Path::new(&file)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pth"))
+            || file.starts_with("G_")
+            || file.starts_with("D_")
+        {
+            continue;
+        }
+        if let Some((epoch, step)) = parse_epoch_step(&file, name) {
+            candidates.push((2u8, epoch, step, file));
+        } else if file == format!("{name}.pth") {
+            candidates.push((1u8, 0, 0, file));
+        } else {
+            candidates.push((0u8, 0, 0, file));
+        }
+    }
+    candidates.sort_by(|a, b| b.cmp(a));
+    Ok(candidates
+        .into_iter()
+        .next()
+        .map(|(_, _, _, file)| directory.join(file)))
+}
+fn parse_epoch_step(file: &str, name: &str) -> Option<(u64, u64)> {
+    let rest = file.strip_prefix(&format!("{name}_"))?;
+    let stem = if rest.len() > 5 && rest[rest.len() - 5..].eq_ignore_ascii_case("s.pth") {
+        &rest[..rest.len() - 5]
+    } else {
+        return None;
+    };
+    let (epoch, step) = stem.split_once("e_")?;
+    Some((epoch.parse().ok()?, step.parse().ok()?))
+}

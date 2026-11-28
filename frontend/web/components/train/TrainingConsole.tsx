@@ -24,7 +24,7 @@ import LogProgress from "@/components/LogProgress";
 import { eventText, parseConsoleEvents, splitLogFragments } from "@/components/train/consoleEvents";
 import { Alert, Badge, Button, Card, SegmentedControl, StatTile } from "@/components/ui";
 import ProgressBar from "@/components/ui/ProgressBar";
-import { errMsg, fetchModels, stopJob } from "@/lib/api";
+import { errMsg, fetchModels, fileBasename, publishModel, stopJob } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { matchIndex } from "@/lib/model-index";
 import { toast } from "@/lib/toast";
@@ -32,13 +32,19 @@ import { cleanJobLogs, type useJob } from "@/lib/useJob";
 
 function pickBestCheckpoint(models: string[], name: string): string {
   if (!name) return "";
-  const prefix = `logs/${name}/`;
+  const prefixes = [`training/${name}/`, `logs/${name}/`, `models/${name}/`];
   const candidates = models
     .map((raw) => {
       const norm = raw.replace(/\\/g, "/");
       return { raw, norm, file: norm.slice(norm.lastIndexOf("/") + 1) };
     })
-    .filter((m) => m.norm.startsWith(prefix) && m.file.toLowerCase().endsWith(".pth"));
+    .filter(
+      (m) =>
+        prefixes.some((prefix) => m.norm.startsWith(prefix)) &&
+        m.file.toLowerCase().endsWith(".pth") &&
+        !m.file.startsWith("G_") &&
+        !m.file.startsWith("D_"),
+    );
 
   let bestEpoch: { raw: string; epoch: number; step: number } | null = null;
   for (const m of candidates) {
@@ -57,7 +63,7 @@ function pickBestCheckpoint(models: string[], name: string): string {
   if (exact) return exact.raw;
 
   if (candidates.length > 0) return candidates[candidates.length - 1].raw;
-  return `logs/${name}/${name}.pth`;
+  return `training/${name}/${name}.pth`;
 }
 
 interface TrainingConsoleProps {
@@ -104,11 +110,29 @@ export default function TrainingConsole({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [openingInference, setOpeningInference] = useState(false);
   const openingInferenceRef = useRef(false);
+  const [publishing, setPublishing] = useState(false);
+  const publishingRef = useRef(false);
+  const [publishedResult, setPublishedResult] = useState<{
+    jobId: string;
+    pthPath: string;
+    indexPath: string | null;
+  } | null>(null);
 
   const effectiveModelName =
     (typeof job?.params?.modelName === "string" && job.params.modelName.trim()) || modelName.trim();
   const stepKind = typeof job?.params?.step === "string" ? job.params.step : undefined;
   const canTestInInference = stepKind !== "preprocess" && stepKind !== "extract";
+  const canPublishModel = canTestInInference && Boolean(effectiveModelName);
+  const published = publishedResult && job?.id === publishedResult.jobId ? publishedResult : null;
+  const rawJobOutput = typeof job?.outputFile === "string" ? job.outputFile.trim() : "";
+  const normJobOutput = rawJobOutput.replace(/\\/g, "/");
+  const verifiedTrainPth =
+    normJobOutput.toLowerCase().endsWith(".pth") &&
+    (normJobOutput.startsWith("training/") || normJobOutput.startsWith("logs/"))
+      ? rawJobOutput
+      : undefined;
+  const checkpointHint =
+    published?.pthPath || (normJobOutput.toLowerCase().endsWith(".pth") ? rawJobOutput : "");
 
   const logEndRef = useRef<HTMLDivElement>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
@@ -289,9 +313,9 @@ export default function TrainingConsole({
     openingInferenceRef.current = true;
     setOpeningInference(true);
     try {
-      const rawOutput = typeof job?.outputFile === "string" ? job.outputFile : "";
+      const rawOutput = published?.pthPath || (typeof job?.outputFile === "string" ? job.outputFile : "");
       let pth = rawOutput.toLowerCase().endsWith(".pth") ? rawOutput : "";
-      let idx = rawOutput.toLowerCase().endsWith(".index") ? rawOutput : "";
+      let idx = published?.indexPath || (rawOutput.toLowerCase().endsWith(".index") ? rawOutput : "");
       const { models, indexes } = await fetchModels(true).catch(() => ({ models: [], indexes: [] }));
       if (!pth) pth = pickBestCheckpoint(models, effectiveModelName);
       if (!idx) idx = matchIndex(pth, indexes);
@@ -302,6 +326,30 @@ export default function TrainingConsole({
     } finally {
       openingInferenceRef.current = false;
       setOpeningInference(false);
+    }
+  }
+
+  async function handlePublishToModels() {
+    if (!effectiveModelName || publishingRef.current) return;
+    publishingRef.current = true;
+    setPublishing(true);
+    setError("");
+    try {
+      const res = await publishModel({
+        modelName: effectiveModelName,
+        ...(verifiedTrainPth ? { pthPath: verifiedTrainPth } : {}),
+      });
+      if (job?.id) {
+        setPublishedResult({ jobId: job.id, pthPath: res.pthPath, indexPath: res.indexPath });
+      }
+      toast(t("Published to {path}", { path: res.pthPath }), "success");
+    } catch (e) {
+      const msg = errMsg(e);
+      setError(msg);
+      toast(msg, "error");
+    } finally {
+      publishingRef.current = false;
+      setPublishing(false);
     }
   }
 
@@ -518,11 +566,18 @@ export default function TrainingConsole({
             <div className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shrink-0">
               <Check size={16} className="text-black" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h4 className="text-sm font-bold text-white m-0">{t("Training Completed Successfully")}</h4>
               <p className="text-xs text-neutral-400 m-0 mt-0.5">
                 {t("Your voice model weights and feature index have been saved and are ready to use.")}
               </p>
+              {(published || checkpointHint) && (
+                <p className="text-xs text-neutral-400 m-0 mt-1 truncate" role="status">
+                  {published
+                    ? t("Published to {path}", { path: published.pthPath })
+                    : `${t("Checkpoint")}: ${fileBasename(checkpointHint)}`}
+                </p>
+              )}
             </div>
           </div>
 
@@ -534,6 +589,16 @@ export default function TrainingConsole({
                 iconAfter={<ArrowRight size={14} />}
               >
                 {t("Test in Inference")}
+              </Button>
+            )}
+            {canPublishModel && (
+              <Button
+                variant="ghost"
+                onClick={handlePublishToModels}
+                loading={publishing}
+                icon={published ? <Check size={14} /> : <Save size={14} />}
+              >
+                {published ? t("Published to Models") : t("Publish to Models")}
               </Button>
             )}
             <Button href="/models" variant="ghost" icon={<Layers />}>

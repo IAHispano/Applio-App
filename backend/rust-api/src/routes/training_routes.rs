@@ -129,13 +129,23 @@ async fn datasets(State(state): State<Arc<Training>>) -> Result<Json<Value>, Err
 async fn pretraineds(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> {
     let runtime = state.engine.runtime.clone();
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
+        let mut seen_rel = std::collections::HashSet::new();
         let mut found = Vec::new();
-        walk(
-            &runtime.data.join("rvc/models/pretraineds/custom"),
-            &["pth"],
-            false,
-            &mut found,
-        )?;
+        for root in runtime.weight_dirs("pretraineds/custom") {
+            let mut batch = Vec::new();
+            walk(&root, &["pth"], false, &mut batch)?;
+            batch.sort();
+            for file in batch {
+                let rel_key = file
+                    .strip_prefix(&root)
+                    .unwrap_or(&file)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if seen_rel.insert(rel_key) {
+                    found.push(file);
+                }
+            }
+        }
         found.sort();
         let g: Vec<_> = found
             .iter()
@@ -145,7 +155,7 @@ async fn pretraineds(State(state): State<Arc<Training>>) -> Result<Json<Value>, 
                     .to_string_lossy()
                     .contains('G')
             })
-            .map(|file| runtime.repo_relative(file))
+            .map(|file| runtime.model_relative(file))
             .collect();
         let d: Vec<_> = found
             .iter()
@@ -155,7 +165,7 @@ async fn pretraineds(State(state): State<Arc<Training>>) -> Result<Json<Value>, 
                     .to_string_lossy()
                     .contains('D')
             })
-            .map(|file| runtime.repo_relative(file))
+            .map(|file| runtime.model_relative(file))
             .collect();
         Ok(Json(json!({"g":g,"d":d})))
     })
@@ -164,21 +174,23 @@ async fn pretraineds(State(state): State<Arc<Training>>) -> Result<Json<Value>, 
     .map_err(Error::internal)
 }
 async fn embedders(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> {
-    let directory = state
+    let mut found = Vec::new();
+    for directory in state
         .engine
         .runtime
-        .data
-        .join("rvc/models/embedders/embedders_custom");
-    let mut found = Vec::new();
-    if directory.is_dir() {
-        for entry in std::fs::read_dir(directory).map_err(Error::internal)? {
-            let entry = entry.map_err(Error::internal)?;
-            if entry.file_type().map_err(Error::internal)?.is_dir() {
-                found.push(entry.file_name().to_string_lossy().into_owned());
+        .weight_dirs("embedders/embedders_custom")
+    {
+        if directory.is_dir() {
+            for entry in std::fs::read_dir(directory).map_err(Error::internal)? {
+                let entry = entry.map_err(Error::internal)?;
+                if entry.file_type().map_err(Error::internal)?.is_dir() {
+                    found.push(entry.file_name().to_string_lossy().into_owned());
+                }
             }
         }
     }
     found.sort();
+    found.dedup();
     Ok(Json(json!({"embedders":found})))
 }
 async fn gpus(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> {
@@ -210,7 +222,10 @@ async fn exports(State(state): State<Arc<Training>>) -> Result<Json<Value>, Erro
     let runtime = state.engine.runtime.clone();
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
         let mut files = Vec::new();
-        walk(&runtime.logs, &["pth", "index"], false, &mut files)?;
+        walk(&runtime.training, &["pth", "index"], false, &mut files)?;
+        if runtime.logs != runtime.training {
+            walk(&runtime.logs, &["pth", "index"], false, &mut files)?;
+        }
         let mut models: Vec<_> = files
             .iter()
             .filter(|file| {
@@ -220,6 +235,7 @@ async fn exports(State(state): State<Arc<Training>>) -> Result<Json<Value>, Erro
             .map(|file| runtime.model_relative(file))
             .collect();
         models.sort();
+        models.dedup();
         let mut indexes: Vec<_> = files
             .iter()
             .filter(|file| {
@@ -234,6 +250,7 @@ async fn exports(State(state): State<Arc<Training>>) -> Result<Json<Value>, Erro
             .map(|file| runtime.model_relative(file))
             .collect();
         indexes.sort();
+        indexes.dedup();
         Ok(Json(json!({"models":models,"indexes":indexes})))
     })
     .await
@@ -270,13 +287,19 @@ async fn export_file(
     let path = tokio::fs::canonicalize(path)
         .await
         .map_err(Error::internal)?;
-    let logs = tokio::fs::canonicalize(&state.engine.runtime.logs)
-        .await
-        .map_err(Error::internal)?;
-    if !path.starts_with(logs) {
+    let mut allowed = false;
+    for root in [&state.engine.runtime.training, &state.engine.runtime.logs] {
+        if let Ok(canonical_root) = tokio::fs::canonicalize(root).await {
+            if path.starts_with(&canonical_root) {
+                allowed = true;
+                break;
+            }
+        }
+    }
+    if !allowed {
         return Err(Error(
             StatusCode::FORBIDDEN,
-            json!({"error":"Only logs/ files."}),
+            json!({"error":"Only training/ or logs/ files."}),
         ));
     }
     let disposition = uploads::attachment(path.file_name().unwrap_or_default());
@@ -389,11 +412,7 @@ async fn upload_pretrained(
     )
     .await?;
     let file = input.files.get("file").context("Upload a .pth file.")?;
-    let root = state
-        .engine
-        .runtime
-        .data
-        .join("rvc/models/pretraineds/custom");
+    let root = state.engine.runtime.weights.join("pretraineds/custom");
     tokio::fs::create_dir_all(&root)
         .await
         .map_err(Error::internal)?;
@@ -402,7 +421,7 @@ async fn upload_pretrained(
         .await
         .map_err(Error::internal)?;
     Ok(Json(
-        json!({"ok":true,"file":state.engine.runtime.repo_relative(&target)}),
+        json!({"ok":true,"file":state.engine.runtime.model_relative(&target)}),
     ))
 }
 async fn upload_embedder(
@@ -445,8 +464,8 @@ async fn upload_embedder(
         &state
             .engine
             .runtime
-            .data
-            .join("rvc/models/embedders/embedders_custom"),
+            .weights
+            .join("embedders/embedders_custom"),
         &folder,
     )
     .await?;
@@ -468,11 +487,11 @@ fn model_directory(engine: &NativeEngine, name: &str) -> Result<PathBuf> {
     {
         bail!("Invalid model name");
     }
-    let directory = engine.runtime.logs.join(name);
+    let directory = engine.runtime.training.join(name);
     if directory.exists()
         && (!directory.is_dir()
             || !std::fs::canonicalize(&directory)?
-                .starts_with(std::fs::canonicalize(&engine.runtime.logs)?))
+                .starts_with(std::fs::canonicalize(&engine.runtime.training)?))
     {
         bail!("Invalid model directory");
     }
@@ -662,16 +681,19 @@ async fn pretrained(
         if !rates.contains(&rate.as_str()) {
             bail!("Unsupported pretrained: {vocoder} at {rate} Hz");
         }
-        let root = engine
-            .runtime
-            .data
-            .join("rvc/models/pretraineds")
-            .join(vocoder.to_lowercase());
+        let vocoder_dir = format!("pretraineds/{}", vocoder.to_lowercase());
         let tag = rate.parse::<u32>()? / 1000;
-        let paths = [
-            root.join(format!("f0G{tag}k.pth")),
-            root.join(format!("f0D{tag}k.pth")),
-        ];
+        let resolve_pair = || {
+            [
+                engine
+                    .runtime
+                    .weight_file(format!("{vocoder_dir}/f0G{tag}k.pth")),
+                engine
+                    .runtime
+                    .weight_file(format!("{vocoder_dir}/f0D{tag}k.pth")),
+            ]
+        };
+        let mut paths = resolve_pair();
         if !paths.iter().all(|path| ready_file(path)) {
             engine.jobs.log(
                 &job.id,
@@ -693,6 +715,7 @@ async fn pretrained(
                 None,
             )
             .await?;
+            paths = resolve_pair();
         }
         paths
     };
@@ -739,7 +762,7 @@ async fn run(
             &engine,
             &job,
             &token,
-            params::preprocess(&p, &engine.runtime.logs),
+            params::preprocess(&p, &engine.runtime.training),
             &expected,
             "Preprocessing dataset…",
             None,
@@ -756,7 +779,7 @@ async fn run(
             &engine,
             &job,
             &token,
-            params::extract(&p, &engine.runtime.logs),
+            params::extract(&p, &engine.runtime.training),
             &expected,
             "Extracting features…",
             None,
@@ -814,7 +837,7 @@ async fn run(
             &engine,
             &job,
             &token,
-            params::index(&p, &engine.runtime.logs),
+            params::index(&p, &engine.runtime.training),
             "",
             "Generating index…",
             None,

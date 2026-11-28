@@ -53,8 +53,7 @@ fn title(value: &str) -> String {
         None => String::new(),
     }
 }
-fn with_download_status(data_root: &Path, catalog: Value) -> Value {
-    let uvr_root = data_root.join("rvc/models/uvr");
+fn with_download_status(runtime: &crate::engine_runtime::EngineRuntime, catalog: Value) -> Value {
     let mut list = catalog["models"].as_array().cloned().unwrap_or_default();
     for model in &mut list {
         let key = model["key"].as_str().unwrap_or_default();
@@ -65,7 +64,7 @@ fn with_download_status(data_root: &Path, catalog: Value) -> Value {
         let downloaded = !key.is_empty()
             && !files.is_empty()
             && files.iter().all(|name| {
-                std::fs::metadata(uvr_root.join(key).join(name))
+                std::fs::metadata(runtime.weight_file(Path::new("uvr").join(key).join(name)))
                     .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
             });
         if let Some(obj) = model.as_object_mut() {
@@ -80,12 +79,9 @@ fn with_download_status(data_root: &Path, catalog: Value) -> Value {
 async fn models(State(state): State<Arc<Uvr>>) -> Result<Json<Value>, Error> {
     let engine = &state.engine;
     let path = engine.runtime.code.join("uvr/models.py");
-    // User models live in data ("rvc/models/uvr/custom_models.json"); a change
-    // there must refresh the cached catalog without an app restart.
-    let custom = engine
-        .runtime
-        .data
-        .join("rvc/models/uvr/custom_models.json");
+    // User models live in weights ("uvr/custom_models.json", with legacy fallback);
+    // a change there must refresh the cached catalog without an app restart.
+    let custom = engine.runtime.weight_file("uvr/custom_models.json");
     let (models,_)=state.catalog.get_with_stamps(&path,Some(&custom),||async {
         let spec=engine.runtime.python_command(["uvr/separate.py","--list-models"])?;
         let result=ManagedProcess::run(&spec,&engine.cancellation_token(),|_,_|{}).await?;
@@ -99,8 +95,8 @@ async fn models(State(state): State<Arc<Uvr>>) -> Result<Json<Value>, Error> {
         }).collect();
         Ok(json!({"models":models?}))
     }).await.map_err(Error::internal)?;
-    let data_root = engine.runtime.data.clone();
-    let catalog = tokio::task::spawn_blocking(move || with_download_status(&data_root, models))
+    let runtime = engine.runtime.clone();
+    let catalog = tokio::task::spawn_blocking(move || with_download_status(&runtime, models))
         .await
         .map_err(Error::internal)?;
     Ok(Json(catalog))
@@ -329,13 +325,22 @@ fn slug(name: &str) -> String {
     out.trim_matches('-').chars().take(64).collect()
 }
 
-async fn upsert_custom_entry(data_root: &Path, entry: Value) -> Result<()> {
-    let path = data_root.join("rvc/models/uvr/custom_models.json");
+async fn upsert_custom_entry(
+    uvr_dir: &Path,
+    legacy_uvr_dir: Option<&Path>,
+    entry: Value,
+) -> Result<()> {
+    let path = uvr_dir.join("custom_models.json");
     let parent = path.parent().context("custom models path has no parent")?;
     tokio::fs::create_dir_all(parent).await?;
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
-        Err(_) => Vec::new(),
+        Err(_) => match legacy_uvr_dir {
+            Some(legacy) => tokio::fs::read(legacy.join("custom_models.json"))
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        },
     };
     // An empty file (e.g. created manually or truncated elsewhere) starts fresh.
     let mut entries: Vec<Value> = if bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
@@ -460,7 +465,8 @@ async fn custom_models(State(state): State<Arc<Uvr>>, request: Request) -> Accep
         ));
     }
 
-    let model_dir = engine.runtime.data.join("rvc/models/uvr").join(&key);
+    let uvr_dir = engine.runtime.weights.join("uvr");
+    let model_dir = uvr_dir.join(&key);
     tokio::fs::create_dir_all(&model_dir)
         .await
         .map_err(|error| Error::internal(error))?;
@@ -488,9 +494,13 @@ async fn custom_models(State(state): State<Arc<Uvr>>, request: Request) -> Accep
             object.insert("cls".into(), json!(variant));
         }
     }
-    upsert_custom_entry(&engine.runtime.data, entry)
-        .await
-        .map_err(Error::internal)?;
+    upsert_custom_entry(
+        &uvr_dir,
+        Some(&engine.runtime.data.join("rvc/models/uvr")),
+        entry,
+    )
+    .await
+    .map_err(Error::internal)?;
 
     // Fetching only downloads files: never hold the GPU lease.
     let job = engine
@@ -1011,11 +1021,13 @@ else:
     #[tokio::test]
     async fn upsert_bootstraps_after_the_file_gone_or_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rvc/models/uvr/custom_models.json");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let uvr_dir = dir.path().join("weights/uvr");
+        let path = uvr_dir.join("custom_models.json");
+        std::fs::create_dir_all(&uvr_dir).unwrap();
         std::fs::write(&path, "   \n").unwrap();
         upsert_custom_entry(
-            dir.path(),
+            &uvr_dir,
+            None,
             serde_json::json!({"key": "a", "label": "A", "arch": "roformer", "files": [], "stems": [], "target": ""}),
         )
         .await
@@ -1024,5 +1036,29 @@ else:
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["key"], "a");
+
+        // Also inherits legacy rvc/models/uvr/custom_models.json when weights/uvr has none yet.
+        let fresh_weights = dir.path().join("fresh_weights/uvr");
+        let legacy_uvr = dir.path().join("rvc/models/uvr");
+        std::fs::create_dir_all(&legacy_uvr).unwrap();
+        std::fs::write(
+            legacy_uvr.join("custom_models.json"),
+            r#"[{"key":"legacy","label":"Legacy","arch":"mdxc","files":[],"stems":[],"target":""}]"#,
+        )
+        .unwrap();
+        upsert_custom_entry(
+            &fresh_weights,
+            Some(&legacy_uvr),
+            serde_json::json!({"key": "b", "label": "B", "arch": "demucs", "files": [], "stems": [], "target": ""}),
+        )
+        .await
+        .unwrap();
+        let merged: Vec<serde_json::Value> = serde_json::from_str(
+            &std::fs::read_to_string(fresh_weights.join("custom_models.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0]["key"], "legacy");
+        assert_eq!(merged[1]["key"], "b");
     }
 }

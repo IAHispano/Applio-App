@@ -27,13 +27,19 @@ class UvrModel:
     def is_downloaded(self, root_dir="."):
         import os
 
-        from uvr import OUTPUT_MODELS_DIRNAME
+        from uvr import OUTPUT_MODELS_DIRNAME, uvr_models_dir
 
-        model_dir = os.path.join(root_dir, OUTPUT_MODELS_DIRNAME, self.key)
-        return bool(self.files) and all(
-            os.path.isfile(os.path.join(model_dir, fname))
-            and os.path.getsize(os.path.join(model_dir, fname)) > 0
-            for fname, _ in self.files
+        candidates = [os.path.join(uvr_models_dir(root_dir), self.key)]
+        legacy = os.path.join(root_dir, OUTPUT_MODELS_DIRNAME, self.key)
+        if legacy not in candidates:
+            candidates.append(legacy)
+        return bool(self.files) and any(
+            all(
+                os.path.isfile(os.path.join(model_dir, fname))
+                and os.path.getsize(os.path.join(model_dir, fname)) > 0
+                for fname, _ in self.files
+            )
+            for model_dir in candidates
         )
 
     def to_dict(self, root_dir="."):
@@ -3849,7 +3855,7 @@ BY_ALIAS = {a: m for m in MODELS for a in m.aliases}
 
 
 def _load_custom_models():
-    """Merge user models from <data>/rvc/models/uvr/custom_models.json.
+    """Merge user models from <weights>/uvr/custom_models.json (or legacy rvc/models/uvr).
 
     The process runs with the app data root as its working directory (the
     repository root in development), so user files survive app updates. Local
@@ -3858,11 +3864,17 @@ def _load_custom_models():
     """
     import os as _os
 
-    from uvr import OUTPUT_MODELS_DIRNAME
+    from uvr import OUTPUT_MODELS_DIRNAME, uvr_models_dir
 
-    path = _os.path.join(_os.getcwd(), OUTPUT_MODELS_DIRNAME, "custom_models.json")
+    path = _os.path.join(uvr_models_dir(), "custom_models.json")
     if not _os.path.isfile(path):
-        return
+        legacy = _os.path.join(
+            _os.getcwd(), OUTPUT_MODELS_DIRNAME, "custom_models.json"
+        )
+        if _os.path.isfile(legacy):
+            path = legacy
+        else:
+            return
     import json as _json
 
     with open(path, encoding="utf-8") as f:
@@ -3907,11 +3919,18 @@ def patch_custom_entry(key, stems, target):
     import json as _json
     import os as _os
 
-    from uvr import OUTPUT_MODELS_DIRNAME
+    from uvr import OUTPUT_MODELS_DIRNAME, uvr_models_dir
 
-    path = _os.path.join(_os.getcwd(), OUTPUT_MODELS_DIRNAME, "custom_models.json")
+    path = _os.path.join(uvr_models_dir(), "custom_models.json")
+    source = path
+    if not _os.path.isfile(source):
+        legacy = _os.path.join(
+            _os.getcwd(), OUTPUT_MODELS_DIRNAME, "custom_models.json"
+        )
+        if _os.path.isfile(legacy):
+            source = legacy
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(source, encoding="utf-8") as f:
             entries = _json.load(f)
     except (OSError, ValueError):
         return False
@@ -3924,6 +3943,7 @@ def patch_custom_entry(key, stems, target):
         return False
     entry["stems"] = list(stems)
     entry["target"] = target
+    _os.makedirs(_os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         _json.dump(entries, f, indent=2, ensure_ascii=False)

@@ -7,7 +7,7 @@ import logging
 import os
 import sys
 
-from uvr import OUTPUT_MODELS_DIRNAME
+from uvr import OUTPUT_MODELS_DIRNAME, uvr_models_dir
 from uvr import models as catalog
 
 ARCH_CLASSES = {
@@ -113,9 +113,25 @@ def _default_arch_params(arch):
 
 def ensure_model_files(model, models_dir=None, logger=None):
     """Download or verify every catalog file of a model. Returns its models dir."""
-    models_dir = models_dir or os.path.join(
-        os.getcwd(), OUTPUT_MODELS_DIRNAME, model.key
-    )
+    if models_dir is None:
+        primary_dir = os.path.join(uvr_models_dir(), model.key)
+        legacy_dir = os.path.join(os.getcwd(), OUTPUT_MODELS_DIRNAME, model.key)
+        if (
+            primary_dir != legacy_dir
+            and not all(
+                os.path.isfile(os.path.join(primary_dir, fn))
+                and os.path.getsize(os.path.join(primary_dir, fn)) > 0
+                for fn, _ in model.files
+            )
+            and all(
+                os.path.isfile(os.path.join(legacy_dir, fn))
+                and os.path.getsize(os.path.join(legacy_dir, fn)) > 0
+                for fn, _ in model.files
+            )
+        ):
+            models_dir = legacy_dir
+        else:
+            models_dir = primary_dir
     os.makedirs(models_dir, exist_ok=True)
     print("APPLIO_STAGE:Downloading models…", file=sys.stderr, flush=True)
     for filename, url in model.files:

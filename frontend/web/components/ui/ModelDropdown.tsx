@@ -34,7 +34,7 @@ function modelFolder(path: string): string {
   if (parts.length > 1) {
     return parts.slice(0, -1).join("/");
   }
-  return "logs";
+  return "models";
 }
 
 export default function ModelDropdown({
@@ -314,7 +314,7 @@ export default function ModelDropdown({
                   className="p-4 text-center"
                 >
                   <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
-                    {search ? t("No models matching search query") : t("No models found in logs/")}
+                    {search ? t("No models matching search query") : t("No voice models found")}
                   </p>
                 </div>
               ) : (

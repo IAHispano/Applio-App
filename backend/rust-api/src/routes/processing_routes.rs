@@ -685,15 +685,25 @@ async fn blender(State(engine): State<Arc<NativeEngine>>, request: Request) -> A
         return Err(Error::input("Model name must contain a filename"));
     }
     let job = engine.start_job(JobType::Other, json!({"modelName":name,"pthPath1":models[0],"pthPath2":models[1],"ratio":ratio}), Some(Resource::Gpu), move |engine, job, token| async move {
-        engine.jobs.log(&job.id, &format!("Blending into logs/{safe}.pth (ratio {ratio})"));
+        engine.jobs.log(&job.id, &format!("Blending into models/{safe}.pth (ratio {ratio})"));
         let mut stdout = String::new();
         let response = match engine.worker.request(json!({"command":"model_blender", "id":job.id, "modelName":safe,"pth1":model1,"pth2":model2,"ratio":ratio}), &token, |line| log(&engine, &job.id, line, &mut stdout)).await {
             Ok(response) => response,
             Err(error) => {
                 if token.is_cancelled() { bail!("Stopped by user"); }
                 engine.jobs.log(&job.id, &format!("Worker notice: {error}; running model blender through fallback runner..."));
-                let result = cli(&engine, &job.id, vec!["-c".into(), "import sys,json; from rvc.train.process.model_blender import model_blender; r=model_blender(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4])); msg,f=(r if isinstance(r,tuple) else (str(r),None)); print('APPLIO_JSON:'+json.dumps({'message':msg,'file':f}))".into(), safe, path_string(&model1), path_string(&model2), ratio.to_string()], &token, &mut stdout).await?;
-                parse_json(&result)?
+                engine.worker.stop().await?;
+                let spec = engine.runtime.python_command(vec![
+                    "-c".into(),
+                    "import sys,json; from rvc.train.process.model_blender import model_blender; r=model_blender(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4])); msg,f=(r if isinstance(r,tuple) else (str(r),None)); print('APPLIO_JSON:'+json.dumps({'message':msg,'file':f}))".into(),
+                    safe,
+                    path_string(&model1),
+                    path_string(&model2),
+                    ratio.to_string(),
+                ])?;
+                let result = ManagedProcess::run(&spec, &token, |_, line| log(&engine, &job.id, line, &mut stdout)).await?;
+                result.ensure_success()?;
+                parse_json(&result.stdout)?
             }
         };
         let file = response["file"].as_str().context("Blending finished but no model was reported")?;

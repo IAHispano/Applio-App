@@ -269,6 +269,24 @@ export function refreshObservedModels() {
   if (modelListeners.size) void fetchModels().catch(() => {});
 }
 
+export interface PublishModelRequest {
+  modelName: string;
+  pthPath?: string;
+  targetName?: string;
+}
+
+export interface PublishModelResponse {
+  ok: boolean;
+  pthPath: string;
+  indexPath: string | null;
+}
+
+export async function publishModel(body: PublishModelRequest): Promise<PublishModelResponse> {
+  const res = await apiSend<PublishModelResponse>("/api/models/publish", "POST", body);
+  refreshObservedModels();
+  return res;
+}
+
 export async function submitJob(path: string, body: unknown): Promise<{ jobId: string }> {
   if (typeof FormData !== "undefined" && body instanceof FormData) return postForm(path, body);
   return apiSend(path, "POST", body);

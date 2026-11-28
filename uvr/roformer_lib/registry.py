@@ -46,28 +46,36 @@ def _load_custom_variants():
     ``(batch, channels, samples)`` waveforms and returns stems) and may
     define ``VARIANT_KEY`` (defaults to the file stem).
     """
-    from uvr import OUTPUT_MODELS_DIRNAME
+    from uvr import OUTPUT_MODELS_DIRNAME, uvr_models_dir
 
     found = {}
-    custom_dir = os.path.join(os.getcwd(), OUTPUT_MODELS_DIRNAME, CUSTOM_DIR)
-    if not os.path.isdir(custom_dir):
+    dirs = []
+    legacy_dir = os.path.join(os.getcwd(), OUTPUT_MODELS_DIRNAME, CUSTOM_DIR)
+    primary_dir = os.path.join(uvr_models_dir(), CUSTOM_DIR)
+    for candidate in (legacy_dir, primary_dir):
+        if os.path.isdir(candidate):
+            real = os.path.realpath(candidate)
+            if all(os.path.realpath(existing) != real for existing in dirs):
+                dirs.append(candidate)
+    if not dirs:
         return {}
-    for fname in sorted(os.listdir(custom_dir)):
-        if not fname.endswith(".py") or fname.startswith("_"):
-            continue
-        stem = fname[:-3]
-        try:
-            spec = importlib.util.spec_from_file_location(
-                f"uvr_custom_arch.{stem}", os.path.join(custom_dir, fname)
-            )
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-        except Exception:
-            continue
-        cls = getattr(module, "MODEL_CLASS", None)
-        if cls is None:
-            continue
-        found[getattr(module, "VARIANT_KEY", stem)] = cls
+    for custom_dir in dirs:
+        for fname in sorted(os.listdir(custom_dir)):
+            if not fname.endswith(".py") or fname.startswith("_"):
+                continue
+            stem = fname[:-3]
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    f"uvr_custom_arch.{stem}", os.path.join(custom_dir, fname)
+                )
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+            except Exception:
+                continue
+            cls = getattr(module, "MODEL_CLASS", None)
+            if cls is None:
+                continue
+            found[getattr(module, "VARIANT_KEY", stem)] = cls
     return found
 
 

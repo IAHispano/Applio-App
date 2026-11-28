@@ -207,6 +207,54 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     menu.append(&item("quit", "Quit Applio", true)?)?;
     Ok(menu)
 }
+pub(crate) fn folder_path(
+    kind: &str,
+    data: &std::path::Path,
+    config_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let read_config = || -> Value {
+        std::fs::read(config_dir.join("config.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null)
+    };
+    match kind {
+        "models" => {
+            if let Some(override_dir) =
+                std::env::var_os("APPLIO_MODELS_DIR").filter(|value| !value.is_empty())
+            {
+                return data.join(override_dir);
+            }
+            let config = read_config();
+            config["models_dir"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    config["logs_dir"]
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                })
+                .map(|path| data.join(path))
+                .unwrap_or_else(|| data.join("models"))
+        }
+        "outputs" => {
+            if let Some(override_dir) = std::env::var_os("APPLIO_OUTPUTS_DIR")
+                .or_else(|| std::env::var_os("OUTPUTS_DIR"))
+                .filter(|value| !value.is_empty())
+            {
+                return data.join(override_dir);
+            }
+            let config = read_config();
+            config["outputs_dir"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(|path| data.join(path))
+                .unwrap_or_else(|| data.join("outputs"))
+        }
+        "logs" => config_dir.join("app-logs"),
+        _ => config_dir.to_path_buf(),
+    }
+}
 pub fn refresh(app: &AppHandle) -> tauri::Result<()> {
     if let Some(tray) = app.tray_by_id("applio") {
         tray.set_menu(Some(menu(app)?))?;
@@ -240,22 +288,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 let _ = app.emit("app-navigate", format!("/{page}"));
             } else if let Some(kind) = id.strip_prefix("folder:") {
                 let state = app.state::<AppState>();
-                let folder = match kind {
-                    "models" => {
-                        let config: Value = std::fs::read(state.paths.config.join("config.json"))
-                            .ok()
-                            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                            .unwrap_or(Value::Null);
-                        config["logs_dir"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(std::path::PathBuf::from)
-                            .unwrap_or_else(|| state.paths.data.join("logs"))
-                    }
-                    "outputs" => state.paths.data.join("assets/audios"),
-                    "logs" => state.paths.config.join("app-logs"),
-                    _ => state.paths.config.clone(),
-                };
+                let folder = folder_path(kind, &state.paths.data, &state.paths.config);
                 if std::fs::create_dir_all(&folder).is_ok() {
                     let _ = app
                         .opener()
@@ -352,5 +385,32 @@ mod tests {
         assert_eq!(fresh_realtime(&fresh), Some(&snapshot));
         let expired = Some((snapshot, Instant::now() - Duration::from_secs(11)));
         assert!(fresh_realtime(&expired).is_none());
+    }
+
+    #[test]
+    fn tray_folders_point_to_models_outputs_and_app_logs() {
+        let temp = std::env::temp_dir().join(format!(
+            "applio-tray-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let data = temp.join("data");
+        let config = temp.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        assert_eq!(folder_path("models", &data, &config), data.join("models"));
+        assert_eq!(folder_path("outputs", &data, &config), data.join("outputs"));
+        assert_eq!(folder_path("logs", &data, &config), config.join("app-logs"));
+        assert_eq!(folder_path("preferences", &data, &config), config);
+
+        let custom = temp.join("custom-models");
+        std::fs::write(
+            config.join("config.json"),
+            json!({"logs_dir": custom}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(folder_path("models", &data, &config), custom);
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

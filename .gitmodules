@@ -1,4 +1,4 @@
 [submodule "backend/applio"]
 	path = backend/applio
-	url = https://github.com/IAHispano/Applio.git
-	branch = main
+	url = https://github.com/romanr/Applio.git
+	branch = refactor-data-layout

@@ -169,7 +169,7 @@ export default function ModelsPage() {
   const [customLoading, setCustomLoading] = useState(false);
   const [customError, setCustomError] = useState("");
 
-  // Export (trained artifacts in logs/)
+  // Export (trained artifacts in training/ or legacy logs/)
   const [expModels, setExpModels] = useWorkspaceState<string[]>("page:models:expModels", []);
   const [expIndexes, setExpIndexes] = useWorkspaceState<string[]>("page:models:expIndexes", []);
   const [expModel, setExpModel] = useWorkspaceState("page:models:expModel", "");
@@ -529,7 +529,7 @@ export default function ModelsPage() {
                   search
                     ? t("No models match your search.")
                     : t(
-                        "Your models directory (logs/) is currently empty. Download community weights or train your own voice model to get started.",
+                        "Your models library is currently empty. Download community weights or train and publish your own voice model to get started.",
                       )
                 }
                 action={
@@ -714,7 +714,7 @@ export default function ModelsPage() {
                   type="text"
                   value={customPth}
                   onChange={(e) => setCustomPth(e.target.value)}
-                  placeholder="logs/my-model/my-model.pth"
+                  placeholder="models/my-model/my-model.pth"
                   className="min-w-0 h-[var(--action-height)]"
                   aria-describedby={`${"custom-pth-input"}-help`}
                 />
@@ -741,7 +741,9 @@ export default function ModelsPage() {
             <CardHeader
               icon={<FileDown size={18} />}
               title={t("Export Model")}
-              description={t("Download a trained .pth and its .index from logs/.")}
+              description={t(
+                "Download a trained .pth checkpoint and its .index file from your training runs.",
+              )}
               action={
                 <Button
                   variant="ghost"

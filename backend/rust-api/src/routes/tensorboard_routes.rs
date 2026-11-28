@@ -116,7 +116,7 @@ impl Tensorboard {
             "-m".to_owned(),
             "tensorboard.main".into(),
             "--logdir".into(),
-            self.engine.runtime.logs.to_string_lossy().into_owned(),
+            self.engine.runtime.training.to_string_lossy().into_owned(),
             "--host".into(),
             "127.0.0.1".into(),
             "--port".into(),

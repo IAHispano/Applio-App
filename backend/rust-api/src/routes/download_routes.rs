@@ -100,14 +100,14 @@ async fn drop_model(
         .context("Upload a 'file' (.pth, .onnx or .index).")?;
     let filename = format_title(&file.original_name);
     let name = model_name(&filename);
-    let root = safe_directory(&engine.runtime.logs, &name)
+    let root = safe_directory(&engine.runtime.models, &name)
         .await
         .map_err(Error::internal)?;
     publish(&file.path, &root.join(&filename))
         .await
         .map_err(Error::internal)?;
     Ok(Json(
-        json!({"ok":true,"file":filename,"modelDir":format!("logs/{name}")}),
+        json!({"ok":true,"file":filename,"modelDir":engine.runtime.model_relative(&root)}),
     ))
 }
 #[derive(Deserialize)]
@@ -163,17 +163,20 @@ async fn model(State(engine): State<Arc<NativeEngine>>, request: Request) -> Acc
     Ok(accepted(job))
 }
 fn custom(engine: &NativeEngine) -> std::path::PathBuf {
-    engine.runtime.data.join("rvc/models/pretraineds/custom")
+    engine.runtime.weights.join("pretraineds/custom")
 }
 async fn catalog(engine: &NativeEngine) -> Result<Value> {
-    let cache = custom(engine).join("pretrains.json");
-    if let Ok(bytes) = tokio::fs::read(&cache).await {
+    let existing = engine
+        .runtime
+        .weight_file("pretraineds/custom/pretrains.json");
+    if let Ok(bytes) = tokio::fs::read(&existing).await {
         if let Ok(data) = serde_json::from_slice::<Value>(&bytes) {
             if data.is_object() {
                 return Ok(data);
             }
         }
     }
+    let cache = custom(engine).join("pretrains.json");
     let token = engine.cancellation_token();
     let fetch = async {
         let response = download::client()?
@@ -338,7 +341,7 @@ async fn youtube(State(engine): State<Arc<NativeEngine>>, request: Request) -> A
             json!({"url":body.url,"outputFormat":body.output_format}),
             Some(Resource::Network),
             move |engine, job, token| async move {
-                let directory = engine.runtime.data.join("assets/audios");
+                let directory = engine.runtime.outputs.clone();
                 tokio::fs::create_dir_all(&directory).await?;
                 let mut args = vec![
                     path_string(&engine.runtime.code.join("backend/python/audio/youtube.py")),
@@ -390,7 +393,7 @@ async fn youtube(State(engine): State<Arc<NativeEngine>>, request: Request) -> A
                     bail!("Downloaded file escapes the audio folder");
                 }
                 let title = data["title"].as_str().unwrap_or("");
-                let file = engine.runtime.repo_relative(&file);
+                let file = engine.runtime.model_relative(&file);
                 let message = if title.is_empty() {
                     "YouTube audio downloaded.".into()
                 } else {

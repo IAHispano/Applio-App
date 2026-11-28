@@ -137,7 +137,7 @@ export default function BlenderPanel() {
                 <input
                   id={`blend-path-${source.number}`}
                   value={source.path}
-                  placeholder={`logs/model${source.number}.pth`}
+                  placeholder={`models/model${source.number}.pth`}
                   onChange={(event) => {
                     source.setPath(event.target.value);
                     source.setFile(null);

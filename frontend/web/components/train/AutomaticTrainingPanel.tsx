@@ -133,7 +133,7 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
         <div className="min-w-0">
           <dt className="text-[var(--muted)] mb-1">{t("Output saved to")}</dt>
           <dd className="m-0 break-words">
-            logs/
+            training/
             {String(
               activeTraining && automaticJob ? automaticJob.params?.modelName || modelName : modelName,
             ) || "…"}

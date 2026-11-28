@@ -129,7 +129,7 @@ fn copy_tree(
             && ["config.json", "jobs.json", "filelist.txt"].contains(&name)
             && metadata.len() <= 32 * 1024 * 1024;
         if !rewrite {
-            // Packaged themes and requirements are refreshed on every launch.
+            // Packaged themes are refreshed on every launch.
             // Keep byte-identical regular copies to avoid another sync and rename.
             if replace && same_file_contents(source, destination, metadata.len()).unwrap_or(false) {
                 return Ok(());
@@ -274,29 +274,16 @@ pub fn prepare(
         let marker = data.join(".seed-version");
         let version = env!("CARGO_PKG_VERSION");
         let seeded = std::fs::read_to_string(&marker).unwrap_or_default();
-        let changed = seeded.trim() != version;
-        for name in [
-            "requirements.txt",
-            "requirements-uvr.txt",
-            "LICENSE",
-            "core.py",
-            "uvr",
-            "tools",
-        ] {
-            if code.join(name).exists() && (changed || name.starts_with("requirements")) {
-                copy_tree(&code.join(name), &data.join(name), true, None)?;
-            }
-        }
-        for name in [
-            "assets",
-            "plugins",
-            "logs/mute",
-            "logs/mute_spin",
-            "logs/mute_spin-v2",
-            "logs/reference",
-        ] {
+        for name in ["assets", "plugins"] {
             if code.join(name).exists() {
                 copy_tree(&code.join(name), &data.join(name), false, None)?;
+            }
+        }
+        for fixture in ["mute", "mute_spin", "mute_spin-v2", "reference"] {
+            let source = code.join("logs").join(fixture);
+            if source.exists() {
+                copy_tree(&source, &data.join("logs").join(fixture), false, None)?;
+                copy_tree(&source, &data.join("training").join(fixture), false, None)?;
             }
         }
         if code.join("assets/themes").is_dir() {
@@ -307,7 +294,9 @@ pub fn prepare(
                 None,
             )?;
         }
-        std::fs::create_dir_all(data.join("rvc/models"))?;
+        for directory in ["weights", "outputs"] {
+            std::fs::create_dir_all(data.join(directory))?;
+        }
         if seeded != version
             || !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && !linked(&m))
         {
@@ -375,8 +364,16 @@ mod tests {
         let data = root.path().join("data");
         let config = root.path().join("config");
         fs::create_dir_all(code.join("assets/themes")).unwrap();
+        fs::create_dir_all(code.join("uvr")).unwrap();
+        fs::create_dir_all(code.join("tools")).unwrap();
+        fs::create_dir_all(code.join("logs/reference")).unwrap();
         fs::write(code.join("requirements.txt"), "packages").unwrap();
+        fs::write(code.join("requirements-uvr.txt"), "uvr-packages").unwrap();
+        fs::write(code.join("LICENSE"), "MIT").unwrap();
         fs::write(code.join("core.py"), "current engine entry").unwrap();
+        fs::write(code.join("uvr/separate.py"), "separator").unwrap();
+        fs::write(code.join("tools/helper.py"), "helper").unwrap();
+        fs::write(code.join("logs/reference/pitch_coarse.npy"), "ref").unwrap();
         fs::write(code.join("assets/themes/builtin.json"), "ruby").unwrap();
         fs::write(code.join("assets/preset.json"), "factory").unwrap();
         fs::create_dir_all(data.join("assets/themes")).unwrap();
@@ -385,10 +382,33 @@ mod tests {
         let start = || prepare(&code, &data, &config, true, false, &[]).unwrap();
         start();
 
+        for excluded in [
+            "requirements.txt",
+            "requirements-uvr.txt",
+            "LICENSE",
+            "core.py",
+            "uvr",
+            "tools",
+        ] {
+            assert!(
+                !data.join(excluded).exists(),
+                "{excluded} should not be seeded into user data"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(data.join("logs/reference/pitch_coarse.npy")).unwrap(),
+            "ref"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("training/reference/pitch_coarse.npy")).unwrap(),
+            "ref"
+        );
+        assert!(data.join("weights").is_dir());
+        assert!(!data.join("rvc/models").exists());
+
         let theme = data.join("assets/themes/builtin.json");
-        let requirements = data.join("requirements.txt");
         let marker = data.join(".seed-version");
-        let timestamps: Vec<_> = [&theme, &requirements, &marker]
+        let timestamps: Vec<_> = [&theme, &marker]
             .into_iter()
             .map(|path| {
                 fs::OpenOptions::new()
@@ -401,25 +421,20 @@ mod tests {
             })
             .collect();
         start();
-        for (path, timestamp) in [&theme, &requirements, &marker].into_iter().zip(timestamps) {
+        for (path, timestamp) in [&theme, &marker].into_iter().zip(timestamps) {
             assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), timestamp);
         }
 
         fs::write(&theme, "jade").unwrap();
-        fs::remove_file(&requirements).unwrap();
         fs::write(&marker, "previous version").unwrap();
-        fs::write(data.join("core.py"), "old engine entry").unwrap();
         start();
         assert_eq!(fs::read_to_string(theme).unwrap(), "ruby");
-        assert_eq!(fs::read_to_string(requirements).unwrap(), "packages");
         assert_eq!(
             fs::read_to_string(marker).unwrap(),
             env!("CARGO_PKG_VERSION")
         );
-        assert_eq!(
-            fs::read_to_string(data.join("core.py")).unwrap(),
-            "current engine entry"
-        );
+        assert!(!data.join("core.py").exists());
+        assert!(!data.join("requirements.txt").exists());
         assert_eq!(
             fs::read_to_string(data.join("assets/preset.json")).unwrap(),
             "user preset"

@@ -135,10 +135,15 @@ fn artifact_paths(engine: &NativeEngine, job: &Job) -> Vec<PathBuf> {
     if let Some(result) = &job.result {
         candidates(result, &mut paths);
     }
-    let mut roots: Vec<_> = [&engine.runtime.outputs, &engine.runtime.logs]
-        .iter()
-        .filter_map(|root| std::fs::canonicalize(root).ok())
-        .collect();
+    let mut roots: Vec<_> = [
+        &engine.runtime.outputs,
+        &engine.runtime.models,
+        &engine.runtime.training,
+        &engine.runtime.logs,
+    ]
+    .iter()
+    .filter_map(|root| std::fs::canonicalize(root).ok())
+    .collect();
     if job.kind == crate::jobs::JobType::BatchInference {
         if let Some(root) = job
             .result
@@ -149,7 +154,8 @@ fn artifact_paths(engine: &NativeEngine, job: &Job) -> Vec<PathBuf> {
             roots.push(root);
         }
     }
-    let audio_root = std::fs::canonicalize(engine.runtime.data.join("assets/audios")).ok();
+    // Legacy fallback for pre-migration job records referencing data/assets/audios.
+    let legacy_audio_root = std::fs::canonicalize(engine.runtime.data.join("assets/audios")).ok();
     let mut found = Vec::new();
     for path in paths {
         if let Some(path) = engine
@@ -170,7 +176,7 @@ fn artifact_paths(engine: &NativeEngine, job: &Job) -> Vec<PathBuf> {
             if path.is_file()
                 && downloadable
                 && (roots.iter().any(|root| path.starts_with(root))
-                    || audio_root.as_ref().is_some_and(|root| {
+                    || legacy_audio_root.as_ref().is_some_and(|root| {
                         path.starts_with(root)
                             && path
                                 .extension()
@@ -338,7 +344,7 @@ async fn revoke_key(
 async fn model_catalog(engine: &NativeEngine) -> anyhow::Result<Vec<(String, PathBuf)>> {
     let runtime = engine.runtime.clone();
     tokio::task::spawn_blocking(move || {
-        Ok(super::model_routes::scan(&runtime.logs)?
+        Ok(super::model_routes::scan_runtime(&runtime)?
             .0
             .into_iter()
             .map(|path| {
@@ -648,10 +654,13 @@ async fn content(State(engine): State<Arc<NativeEngine>>, Path(id): Path<String>
     }
 }
 async fn output_response(engine: &NativeEngine, job: &Job) -> Response {
-    let path = job
-        .output_file
-        .as_ref()
-        .and_then(|path| std::fs::canonicalize(engine.runtime.data.join(path)).ok());
+    let path = job.output_file.as_ref().and_then(|path| {
+        engine
+            .runtime
+            .resolve_user_path(path)
+            .ok()
+            .and_then(|resolved| std::fs::canonicalize(resolved).ok())
+    });
     let root = std::fs::canonicalize(&engine.runtime.outputs).ok();
     let Some(path) = path
         .filter(|path| root.as_ref().is_some_and(|root| path.starts_with(root)) && path.is_file())
@@ -763,7 +772,7 @@ for line in sys.stdin:
     if request.get('command') == 'model_blender':
         assert request['ratio'] == 0.25
         assert Path(request['pth1']).is_file() and Path(request['pth2']).is_file()
-        destination = Path(os.environ['APPLIO_LOGS_DIR']) / (request['modelName'] + '.pth')
+        destination = Path(os.environ['APPLIO_MODELS_DIR']) / (request['modelName'] + '.pth')
         destination.write_bytes(b'fixture-model')
         print(json.dumps({'_applio_ipc':True,'type':'done','id':request['id'],'file':str(destination),'message':'Blended'}), flush=True)
         continue
@@ -787,7 +796,7 @@ for line in sys.stdin:
             r#"
 import os
 from pathlib import Path
-root = Path(os.environ['APPLIO_LOGS_DIR']) / 'downloaded'
+root = Path(os.environ['APPLIO_MODELS_DIR']) / 'downloaded'
 root.mkdir(exist_ok=True)
 (root / 'downloaded.pth').write_bytes(b'fixture-download')
 print('Model downloaded successfully.')
@@ -1201,7 +1210,7 @@ print('Model downloaded successfully.')
         );
         assert!(!engine
             .runtime
-            .logs
+            .models
             .join("downloaded/downloaded.pth")
             .exists());
         // A real HTTP upgrade checks that in-process routing retains OnUpgrade.
@@ -1246,11 +1255,14 @@ print('Model downloaded successfully.')
         );
         forged.result = Some(json!({"file":engine.runtime.config_dir.join("config.json")}));
         assert!(artifact_paths(&engine, &forged).is_empty());
+        std::fs::write(engine.runtime.outputs.join("youtube_out.wav"), &audio).unwrap();
+        forged.output_file = Some("outputs/youtube_out.wav".into());
+        forged.result = None;
+        assert_eq!(artifact_paths(&engine, &forged).len(), 1);
         let audio_dir = engine.runtime.data.join("assets/audios");
         std::fs::create_dir_all(&audio_dir).unwrap();
         std::fs::write(audio_dir.join("downloaded.wav"), &audio).unwrap();
         forged.output_file = Some("assets/audios/downloaded.wav".into());
-        forged.result = None;
         assert_eq!(artifact_paths(&engine, &forged).len(), 1);
         std::fs::write(audio_dir.join("private.json"), b"private").unwrap();
         forged.output_file = Some("assets/audios/private.json".into());

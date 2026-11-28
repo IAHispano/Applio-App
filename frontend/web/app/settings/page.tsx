@@ -1028,7 +1028,7 @@ export default function SettingsPage() {
             <Card className="min-w-0">
               <CardHeader
                 icon={<FolderOpen size={18} />}
-                title={t("Training Data Folder")}
+                title={t("Legacy Storage Folder")}
                 description={<span id="settings-logs-dir-description">{t(SETTING_HELP.storage)}</span>}
               />
               <div className="grid gap-3">
@@ -1042,7 +1042,7 @@ export default function SettingsPage() {
                     readOnly={canPickFolder}
                     className="min-w-0 flex-1"
                     disabled={savingLogsDir || pickingFolder}
-                    aria-label={t("Training Data Folder")}
+                    aria-label={t("Legacy Storage Folder")}
                     aria-describedby="settings-logs-dir-description settings-logs-dir-help"
                   />
                   {canPickFolder && (
