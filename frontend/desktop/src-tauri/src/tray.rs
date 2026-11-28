@@ -219,24 +219,10 @@ pub(crate) fn folder_path(
             .unwrap_or(Value::Null)
     };
     match kind {
-        "models" => {
-            if let Some(override_dir) =
-                std::env::var_os("APPLIO_MODELS_DIR").filter(|value| !value.is_empty())
-            {
-                return data.join(override_dir);
-            }
-            let config = read_config();
-            config["models_dir"]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    config["logs_dir"]
-                        .as_str()
-                        .filter(|value| !value.is_empty())
-                })
-                .map(|path| data.join(path))
-                .unwrap_or_else(|| data.join("models"))
-        }
+        "models" => std::env::var_os("APPLIO_MODELS_DIR")
+            .filter(|value| !value.is_empty())
+            .map(|override_dir| data.join(override_dir))
+            .unwrap_or_else(|| data.join("models")),
         "outputs" => {
             if let Some(override_dir) = std::env::var_os("APPLIO_OUTPUTS_DIR")
                 .or_else(|| std::env::var_os("OUTPUTS_DIR"))
@@ -410,7 +396,14 @@ mod tests {
             json!({"logs_dir": custom}).to_string(),
         )
         .unwrap();
-        assert_eq!(folder_path("models", &data, &config), custom);
+        assert_eq!(folder_path("models", &data, &config), data.join("models"));
+
+        std::fs::write(
+            config.join("config.json"),
+            json!({"logs_dir": custom, "models_dir": custom}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(folder_path("models", &data, &config), data.join("models"));
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

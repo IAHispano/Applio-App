@@ -439,10 +439,16 @@ impl EngineRuntime {
         }
         let path = PathBuf::from(value);
         if path.is_absolute() {
-            if !path.exists() {
-                bail!("File not found: {}", path.display());
+            if path.components().any(|c| matches!(c, Component::ParentDir)) {
+                bail!("Path escapes the selected storage folder");
             }
-            return Ok(path);
+            if path.exists() {
+                return Ok(path);
+            }
+            if let Some(mapped) = self.resolve_legacy_absolute_path(&path) {
+                return Ok(mapped);
+            }
+            bail!("File not found: {}", path.display());
         }
         let value = value.replace('\\', "/");
         if value == "models" {
@@ -518,6 +524,50 @@ impl EngineRuntime {
             bail!("File not found: {}", path.display());
         }
         Ok(path)
+    }
+
+    fn resolve_legacy_absolute_path(&self, path: &Path) -> Option<PathBuf> {
+        let mut normalized = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => return None,
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        let mut bases = vec![self.data.clone()];
+        if let Ok(canonical) = std::fs::canonicalize(&self.data) {
+            if let Ok(clean) = crate::storage::absolute(&canonical) {
+                if !bases.contains(&clean) {
+                    bases.push(clean);
+                }
+            }
+        }
+        for base in &bases {
+            for (legacy_rel, target) in [
+                ("assets/audios", &self.outputs),
+                ("rvc/models", &self.weights),
+            ] {
+                let Ok(prefix) = crate::storage::absolute(&base.join(legacy_rel)) else {
+                    continue;
+                };
+                let Ok(rel) = normalized.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let mapped = if rel.as_os_str().is_empty() {
+                    target.clone()
+                } else {
+                    let Ok(confined) = confined_relative(&rel.to_string_lossy()) else {
+                        return None;
+                    };
+                    target.join(confined)
+                };
+                if mapped.exists() {
+                    return Some(mapped);
+                }
+            }
+        }
+        None
     }
 
     /// Resolve a weight path for reading, preferring `runtime.weights/<rel>` and
@@ -979,5 +1029,52 @@ mod tests {
             b"leftover-g48"
         );
         assert!(!data.join("rvc/models").exists());
+
+        // Missing absolute legacy paths resolve to moved files/directories in outputs and weights
+        assert_eq!(
+            reopened
+                .resolve_user_path(&pre_upload.to_string_lossy())
+                .unwrap(),
+            reopened.outputs.join("_uploads/in.wav")
+        );
+        assert_eq!(
+            reopened
+                .resolve_user_path(&pre_weight.to_string_lossy())
+                .unwrap(),
+            reopened.weights.join("pretraineds/hifi-gan/f0G32k.pth")
+        );
+        assert_eq!(
+            reopened
+                .resolve_user_path(&data.join("rvc/models").to_string_lossy())
+                .unwrap(),
+            reopened.weights
+        );
+
+        // Missing unmigrated absolute path keeps "File not found" error
+        let missing_abs = data.join("assets/audios/does_not_exist.wav");
+        let err = reopened
+            .resolve_user_path(&missing_abs.to_string_lossy())
+            .unwrap_err();
+        assert!(
+            err.to_string().starts_with("File not found:"),
+            "unexpected error: {err}"
+        );
+
+        // Path traversal in absolute legacy paths is rejected even if target outside storage exists
+        let outside = root.path().join("outside-secret.wav");
+        std::fs::write(&outside, b"secret").unwrap();
+        for traversal in [
+            data.join("assets/audios/../../../outside-secret.wav"),
+            data.join("rvc/models/../../../outside-secret.wav"),
+            data.join("assets/audios/../outputs/_uploads/in.wav"),
+        ] {
+            assert!(
+                reopened
+                    .resolve_user_path(&traversal.to_string_lossy())
+                    .is_err(),
+                "traversal must fail: {}",
+                traversal.display()
+            );
+        }
     }
 }

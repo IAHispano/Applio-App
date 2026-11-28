@@ -9,9 +9,16 @@ import logging
 import os
 import sys
 
-now_dir = os.getcwd()
-if now_dir not in sys.path:
-    sys.path.insert(0, now_dir)
+code_root = os.environ.get("APPLIO_CODE_ROOT", "").strip()
+if code_root:
+    if sys.path[:1] != [code_root]:
+        if code_root in sys.path:
+            sys.path.remove(code_root)
+        sys.path.insert(0, code_root)
+else:
+    now_dir = os.getcwd()
+    if now_dir not in sys.path:
+        sys.path.insert(0, now_dir)
 
 from uvr import OUTPUT_MODELS_DIRNAME, models as catalog, uvr_models_dir, uvr_outputs_dir
 

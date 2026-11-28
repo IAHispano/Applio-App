@@ -1054,7 +1054,50 @@ fn is_clearly_training_rel(rel: &Path) -> bool {
         .any(is_training_dir_name)
 }
 
-fn rebase_logs_string(value: &str, roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> String {
+struct RebasePaths<'a> {
+    roots: &'a LayoutRoots<'a>,
+    log_roots: Vec<PathBuf>,
+    audio_roots: Vec<PathBuf>,
+    weight_roots: Vec<PathBuf>,
+    protected: Vec<PathBuf>,
+}
+
+fn push_root_variants(list: &mut Vec<PathBuf>, candidate: &Path) {
+    if let Ok(abs) = absolute(candidate) {
+        if !list.contains(&abs) {
+            list.push(abs);
+        }
+    }
+    if let Ok(phys) = physical(candidate) {
+        if !list.contains(&phys) {
+            list.push(phys);
+        }
+    }
+}
+
+impl<'a> RebasePaths<'a> {
+    fn new(roots: &'a LayoutRoots<'a>, log_roots: &[PathBuf]) -> Self {
+        let mut audio_roots = Vec::new();
+        push_root_variants(&mut audio_roots, &roots.data.join("assets/audios"));
+        let mut weight_roots = Vec::new();
+        push_root_variants(&mut weight_roots, &roots.data.join("rvc/models"));
+        let mut protected = Vec::new();
+        for dir in [roots.models, roots.training, roots.weights, roots.outputs] {
+            push_root_variants(&mut protected, dir);
+        }
+        Self {
+            roots,
+            log_roots: log_roots.to_vec(),
+            audio_roots,
+            weight_roots,
+            protected,
+        }
+    }
+}
+
+fn rebase_logs_string(value: &str, ctx: &RebasePaths<'_>) -> String {
+    let roots = ctx.roots;
+    let log_roots = &ctx.log_roots;
     let normalized = value.replace('\\', "/");
     if let Some(rest) = normalized.strip_prefix("logs/") {
         let Some(rel) = confined_subpath(rest) else {
@@ -1077,13 +1120,13 @@ fn rebase_logs_string(value: &str, roots: &LayoutRoots<'_>, log_roots: &[PathBuf
         return value.to_owned();
     }
     let path = Path::new(value);
-    if !path.is_absolute() {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return value.to_owned();
     }
     let Ok(abs) = absolute(path) else {
         return value.to_owned();
     };
-    for protected in [roots.models, roots.training] {
+    for protected in &ctx.protected {
         if abs.starts_with(protected) {
             return value.to_owned();
         }
@@ -1104,13 +1147,37 @@ fn rebase_logs_string(value: &str, roots: &LayoutRoots<'_>, log_roots: &[PathBuf
             return value.to_owned();
         }
     }
+    for audio_root in &ctx.audio_roots {
+        if let Ok(rel) = abs.strip_prefix(audio_root) {
+            if rel.as_os_str().is_empty() {
+                return value.to_owned();
+            }
+            let dest = roots.outputs.join(rel);
+            if dest.exists() {
+                return dest.to_string_lossy().into_owned();
+            }
+            return value.to_owned();
+        }
+    }
+    for weight_root in &ctx.weight_roots {
+        if let Ok(rel) = abs.strip_prefix(weight_root) {
+            if rel.as_os_str().is_empty() {
+                return value.to_owned();
+            }
+            let dest = roots.weights.join(rel);
+            if dest.exists() {
+                return dest.to_string_lossy().into_owned();
+            }
+            return value.to_owned();
+        }
+    }
     value.to_owned()
 }
 
-fn rebase_json_strings(value: &mut Value, roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> bool {
+fn rebase_json_strings(value: &mut Value, ctx: &RebasePaths<'_>) -> bool {
     match value {
         Value::String(text) => {
-            let updated = rebase_logs_string(text, roots, log_roots);
+            let updated = rebase_logs_string(text, ctx);
             if updated != *text {
                 *text = updated;
                 true
@@ -1121,14 +1188,14 @@ fn rebase_json_strings(value: &mut Value, roots: &LayoutRoots<'_>, log_roots: &[
         Value::Array(items) => {
             let mut changed = false;
             for item in items {
-                changed |= rebase_json_strings(item, roots, log_roots);
+                changed |= rebase_json_strings(item, ctx);
             }
             changed
         }
         Value::Object(map) => {
             let mut changed = false;
             for item in map.values_mut() {
-                changed |= rebase_json_strings(item, roots, log_roots);
+                changed |= rebase_json_strings(item, ctx);
             }
             changed
         }
@@ -1137,6 +1204,7 @@ fn rebase_json_strings(value: &mut Value, roots: &LayoutRoots<'_>, log_roots: &[
 }
 
 fn rebase_saved_configs(roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> Result<()> {
+    let ctx = RebasePaths::new(roots, log_roots);
     let config_path = roots.config_dir.join("config.json");
     if config_path.is_file() {
         if let Ok(mut config_val) = serde_json::from_slice::<Value>(&fs::read(&config_path)?) {
@@ -1149,7 +1217,7 @@ fn rebase_saved_configs(roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> Resul
                     ) {
                         continue;
                     }
-                    changed |= rebase_json_strings(val, roots, log_roots);
+                    changed |= rebase_json_strings(val, &ctx);
                 }
                 if changed {
                     obj.remove("version");
@@ -1170,9 +1238,9 @@ fn rebase_saved_configs(roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> Resul
                 let mut updated = serde_json::Map::with_capacity(original.len());
                 let mut changed = false;
                 for (key, mut entry) in original {
-                    changed |= rebase_json_strings(&mut entry, roots, log_roots);
+                    changed |= rebase_json_strings(&mut entry, &ctx);
                     let new_key = if let Some((scope, model)) = key.split_once(':') {
-                        let rebased = rebase_logs_string(model, roots, log_roots);
+                        let rebased = rebase_logs_string(model, &ctx);
                         format!("{scope}:{rebased}")
                     } else {
                         key.clone()
@@ -1203,7 +1271,7 @@ fn rebase_saved_configs(roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> Resul
                     };
                     for field in ["params", "result", "outputFile"] {
                         if let Some(val) = obj.get_mut(field) {
-                            changed |= rebase_json_strings(val, roots, log_roots);
+                            changed |= rebase_json_strings(val, &ctx);
                         }
                     }
                 }
@@ -1216,10 +1284,21 @@ fn rebase_saved_configs(roots: &LayoutRoots<'_>, log_roots: &[PathBuf]) -> Resul
     Ok(())
 }
 
+fn collect_log_roots(roots: &LayoutRoots<'_>) -> Vec<PathBuf> {
+    let data_logs = roots.data.join("logs");
+    let mut log_roots = Vec::new();
+    for candidate in [roots.logs, data_logs.as_path()] {
+        push_root_variants(&mut log_roots, candidate);
+    }
+    log_roots
+}
+
 pub fn migrate_layout(roots: &LayoutRoots<'_>) -> Result<()> {
     let marker = roots.config_dir.join(LAYOUT_MARKER);
     if fs::symlink_metadata(&marker).is_ok_and(|meta| meta.is_file() && !is_linked(&meta)) {
         migrate_legacy_weights(roots.data, roots.weights)?;
+        let log_roots = collect_log_roots(roots);
+        rebase_saved_configs(roots, &log_roots)?;
         return Ok(());
     }
     fs::create_dir_all(roots.config_dir)?;
@@ -1730,5 +1809,128 @@ mod tests {
         write(&logs.join("post_marker/keep.pth"), b"stay");
         migrate_layout(&roots).unwrap();
         assert!(logs.join("post_marker/keep.pth").is_file());
+
+        // Early-path rebasing when .layout-v2 already exists: absolute legacy
+        // assets/audios (including _uploads) and rvc/models paths are rewritten
+        // in config, presets, and jobs while protected keys and missing files stay untouched.
+        let legacy_audio = data.join("assets/audios/sample.wav");
+        let legacy_upload = data.join("assets/audios/_uploads/staged.wav");
+        let legacy_missing_audio = data.join("assets/audios/missing.wav");
+        let legacy_weight = data.join("rvc/models/pretraineds/hifi-gan/f0G40k.pth");
+        let legacy_uvr = data.join("rvc/models/uvr/mdx-main/model.onnx");
+        let legacy_missing_weight = data.join("rvc/models/pretraineds/missing.pth");
+        let logs_dir_protected = data.join("assets/audios/sample.wav");
+
+        write(
+            &config_dir.join("config.json"),
+            serde_json::to_string_pretty(&json!({
+                "logs_dir": logs_dir_protected,
+                "logs_move_from": legacy_weight,
+                "logs_cleanup_from": legacy_audio,
+                "realtime": {
+                    "input_wav": legacy_upload,
+                    "missing_wav": legacy_missing_audio
+                }
+            }))
+            .unwrap()
+            .as_bytes(),
+        );
+        write(
+            &config_dir.join("model-presets.json"),
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "presets": {
+                    format!("conversion:{}", legacy_weight.display()): {
+                        "audioPath": legacy_audio,
+                        "missingWeight": legacy_missing_weight
+                    }
+                }
+            }))
+            .unwrap()
+            .as_bytes(),
+        );
+        write(
+            &config_dir.join("jobs.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "00000000-0000-0000-0000-000000000002",
+                    "type": "other",
+                    "status": "done",
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-01T00:01:00.000Z",
+                    "params": {
+                        "inputPath": legacy_upload,
+                        "gPretrainedPath": legacy_weight,
+                        "missingPath": legacy_missing_audio
+                    },
+                    "outputFile": legacy_audio,
+                    "result": {
+                        "uvrModel": legacy_uvr
+                    }
+                }
+            ]))
+            .unwrap()
+            .as_bytes(),
+        );
+
+        migrate_layout(&roots).unwrap();
+
+        let rebased_config: Value =
+            serde_json::from_slice(&fs::read(config_dir.join("config.json")).unwrap()).unwrap();
+        assert_eq!(rebased_config["logs_dir"], json!(logs_dir_protected));
+        assert_eq!(rebased_config["logs_move_from"], json!(legacy_weight));
+        assert_eq!(rebased_config["logs_cleanup_from"], json!(legacy_audio));
+        assert_eq!(
+            rebased_config["realtime"]["input_wav"],
+            json!(outputs.join("_uploads/staged.wav"))
+        );
+        assert_eq!(
+            rebased_config["realtime"]["missing_wav"],
+            json!(legacy_missing_audio)
+        );
+
+        let rebased_presets: Value =
+            serde_json::from_slice(&fs::read(config_dir.join("model-presets.json")).unwrap())
+                .unwrap();
+        let expected_preset_key = format!(
+            "conversion:{}",
+            weights.join("pretraineds/hifi-gan/f0G40k.pth").display()
+        );
+        assert_eq!(
+            rebased_presets["presets"][&expected_preset_key]["audioPath"],
+            json!(outputs.join("sample.wav"))
+        );
+        assert_eq!(
+            rebased_presets["presets"][&expected_preset_key]["missingWeight"],
+            json!(legacy_missing_weight)
+        );
+
+        let rebased_jobs: Value =
+            serde_json::from_slice(&fs::read(config_dir.join("jobs.json")).unwrap()).unwrap();
+        assert_eq!(
+            rebased_jobs[0]["params"]["inputPath"],
+            json!(outputs.join("_uploads/staged.wav"))
+        );
+        assert_eq!(
+            rebased_jobs[0]["params"]["gPretrainedPath"],
+            json!(weights.join("pretraineds/hifi-gan/f0G40k.pth"))
+        );
+        assert_eq!(
+            rebased_jobs[0]["params"]["missingPath"],
+            json!(legacy_missing_audio)
+        );
+        assert_eq!(
+            rebased_jobs[0]["outputFile"],
+            json!(outputs.join("sample.wav"))
+        );
+        assert_eq!(
+            rebased_jobs[0]["result"]["uvrModel"],
+            json!(weights.join("uvr/mdx-main/model.onnx"))
+        );
+
+        // Second pass on early .layout-v2 path is idempotent (no further mutations).
+        let before_jobs = fs::read(config_dir.join("jobs.json")).unwrap();
+        migrate_layout(&roots).unwrap();
+        assert_eq!(fs::read(config_dir.join("jobs.json")).unwrap(), before_jobs);
     }
 }

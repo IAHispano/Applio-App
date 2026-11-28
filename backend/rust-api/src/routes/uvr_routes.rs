@@ -63,9 +63,16 @@ fn with_download_status(runtime: &crate::engine_runtime::EngineRuntime, catalog:
             .unwrap_or_default();
         let downloaded = !key.is_empty()
             && !files.is_empty()
-            && files.iter().all(|name| {
-                std::fs::metadata(runtime.weight_file(Path::new("uvr").join(key).join(name)))
-                    .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+            && [
+                runtime.weights.join("uvr").join(key),
+                runtime.data.join("rvc/models/uvr").join(key),
+            ]
+            .iter()
+            .any(|dir| {
+                files.iter().all(|name| {
+                    std::fs::metadata(dir.join(name))
+                        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+                })
             });
         if let Some(obj) = model.as_object_mut() {
             obj.remove("key");
@@ -1060,5 +1067,84 @@ else:
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0]["key"], "legacy");
         assert_eq!(merged[1]["key"], "b");
+    }
+
+    #[test]
+    fn download_status_requires_complete_model_in_a_single_directory() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("backend/applio/rvc/configs")).unwrap();
+        std::fs::write(root.path().join("backend/applio/rvc/configs/config.py"), "").unwrap();
+
+        let config = crate::ApiConfig {
+            code_root: root.path().into(),
+            data_root: root.path().join("data"),
+            config_dir: root.path().join("config"),
+        };
+        let runtime =
+            crate::engine_runtime::EngineRuntime::with_python(&config, Some("python".into()))
+                .unwrap();
+
+        let write = |path: &Path, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let legacy_uvr = runtime.data.join("rvc/models/uvr");
+
+        // 1. Complete in weights/uvr/<key>/
+        write(
+            &runtime.weights.join("uvr/primary-complete/model.ckpt"),
+            b"weights",
+        );
+        write(
+            &runtime.weights.join("uvr/primary-complete/config.yaml"),
+            b"cfg",
+        );
+
+        // 2. Complete in legacy data/rvc/models/uvr/<key>/
+        write(&legacy_uvr.join("legacy-complete/model.ckpt"), b"weights");
+        write(&legacy_uvr.join("legacy-complete/config.yaml"), b"cfg");
+
+        // 3. Split across weights/uvr/<key>/ and data/rvc/models/uvr/<key>/ (must NOT be downloaded)
+        write(
+            &runtime.weights.join("uvr/split-across-dirs/model.ckpt"),
+            b"weights",
+        );
+        write(&legacy_uvr.join("split-across-dirs/config.yaml"), b"cfg");
+
+        // 4. Empty file in directory (must NOT be downloaded)
+        write(
+            &runtime.weights.join("uvr/empty-file/model.ckpt"),
+            b"weights",
+        );
+        write(&runtime.weights.join("uvr/empty-file/config.yaml"), b"");
+
+        let catalog = json!({
+            "models": [
+                {"key": "split-across-dirs", "name": "Split", "files": ["model.ckpt", "config.yaml"]},
+                {"key": "primary-complete", "name": "Primary", "files": ["model.ckpt", "config.yaml"]},
+                {"key": "empty-file", "name": "Empty", "files": ["model.ckpt", "config.yaml"]},
+                {"key": "legacy-complete", "name": "Legacy", "files": ["model.ckpt", "config.yaml"]}
+            ]
+        });
+
+        let evaluated = with_download_status(&runtime, catalog);
+        let by_name: std::collections::HashMap<_, _> = evaluated["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["name"].as_str().unwrap().to_owned(),
+                    m["downloaded"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+
+        assert_eq!(by_name.get("Primary"), Some(&true));
+        assert_eq!(by_name.get("Legacy"), Some(&true));
+        assert_eq!(by_name.get("Split"), Some(&false));
+        assert_eq!(by_name.get("Empty"), Some(&false));
     }
 }

@@ -222,9 +222,14 @@ async fn exports(State(state): State<Arc<Training>>) -> Result<Json<Value>, Erro
     let runtime = state.engine.runtime.clone();
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
         let mut files = Vec::new();
-        walk(&runtime.training, &["pth", "index"], false, &mut files)?;
-        if runtime.logs != runtime.training {
-            walk(&runtime.logs, &["pth", "index"], false, &mut files)?;
+        let mut scanned = Vec::new();
+        for root in [&runtime.models, &runtime.training, &runtime.logs] {
+            let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            if scanned.contains(&key) {
+                continue;
+            }
+            scanned.push(key);
+            walk(root, &["pth", "index"], false, &mut files)?;
         }
         let mut models: Vec<_> = files
             .iter()
@@ -288,7 +293,11 @@ async fn export_file(
         .await
         .map_err(Error::internal)?;
     let mut allowed = false;
-    for root in [&state.engine.runtime.training, &state.engine.runtime.logs] {
+    for root in [
+        &state.engine.runtime.models,
+        &state.engine.runtime.training,
+        &state.engine.runtime.logs,
+    ] {
         if let Ok(canonical_root) = tokio::fs::canonicalize(root).await {
             if path.starts_with(&canonical_root) {
                 allowed = true;
@@ -299,7 +308,7 @@ async fn export_file(
     if !allowed {
         return Err(Error(
             StatusCode::FORBIDDEN,
-            json!({"error":"Only training/ or logs/ files."}),
+            json!({"error":"Only models/, training/, or logs/ files."}),
         ));
     }
     let disposition = uploads::attachment(path.file_name().unwrap_or_default());
@@ -899,4 +908,111 @@ async fn stop(State(state): State<Arc<Training>>, request: Request) -> Result<Js
     } else {
         json!({"ok":true,"killed":stopped})
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    #[tokio::test]
+    async fn exports_and_export_file_include_models_training_and_logs_only() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("backend/applio/rvc/configs")).unwrap();
+        std::fs::write(root.path().join("backend/applio/rvc/configs/config.py"), "").unwrap();
+
+        let config = crate::ApiConfig {
+            code_root: root.path().into(),
+            data_root: root.path().join("data"),
+            config_dir: root.path().join("config"),
+        };
+        let runtime =
+            crate::engine_runtime::EngineRuntime::with_python(&config, Some("python".into()))
+                .unwrap();
+
+        let write = |path: &Path, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        write(&runtime.models.join("hero/hero.pth"), b"model-pth");
+        write(&runtime.models.join("hero/hero.index"), b"model-idx");
+        write(&runtime.training.join("hero/G_100.pth"), b"train-pth");
+        write(
+            &runtime.training.join("hero/trained_IVF.index"),
+            b"skip-idx",
+        );
+        write(&runtime.logs.join("legacy/old.pth"), b"legacy-pth");
+        write(&runtime.weights.join("forbidden.pth"), b"weight-pth");
+
+        let engine = NativeEngine::open(
+            runtime.clone(),
+            Arc::new(crate::engine::RuntimeReadiness::new(runtime, true)),
+        )
+        .unwrap();
+        let app = router(engine.clone());
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/train/exports")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let listing: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            listing["models"],
+            json!([
+                "logs/legacy/old.pth",
+                "models/hero/hero.pth",
+                "training/hero/G_100.pth",
+            ])
+        );
+        assert_eq!(listing["indexes"], json!(["models/hero/hero.index"]));
+
+        let ok_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/train/export-file?file=models/hero/hero.pth")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        let ok_bytes = axum::body::to_bytes(ok_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&ok_bytes[..], b"model-pth");
+
+        let forbidden_resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/train/export-file?file=weights/forbidden.pth")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forbidden_resp.status(), StatusCode::FORBIDDEN);
+        let err_bytes = axum::body::to_bytes(forbidden_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let err_json: Value = serde_json::from_slice(&err_bytes).unwrap();
+        assert_eq!(
+            err_json["error"],
+            "Only models/, training/, or logs/ files."
+        );
+
+        engine.shutdown().await.unwrap();
+    }
 }
