@@ -125,11 +125,42 @@ pub fn best_checkpoint(directory: &Path, name: &str) -> Result<Option<PathBuf>> 
 }
 fn parse_epoch_step(file: &str, name: &str) -> Option<(u64, u64)> {
     let rest = file.strip_prefix(&format!("{name}_"))?;
-    let stem = if rest.len() > 5 && rest[rest.len() - 5..].eq_ignore_ascii_case("s.pth") {
-        &rest[..rest.len() - 5]
-    } else {
+    let split_at = rest.len().checked_sub("s.pth".len())?;
+    let suffix = rest.get(split_at..)?;
+    if !suffix.eq_ignore_ascii_case("s.pth") {
         return None;
-    };
+    }
+    let stem = rest.get(..split_at)?;
+    if stem.is_empty() {
+        return None;
+    }
     let (epoch, step) = stem.split_once("e_")?;
     Some((epoch.parse().ok()?, step.parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_epoch_step_handles_multibyte_utf8_without_panicking() {
+        assert_eq!(parse_epoch_step("nova_声.pth", "nova"), None);
+        assert_eq!(parse_epoch_step("nova_s.pth", "nova"), None);
+        assert_eq!(
+            parse_epoch_step("nova_20e_200s.pth", "nova"),
+            Some((20, 200))
+        );
+        assert_eq!(
+            parse_epoch_step("nova_20e_200S.PTH", "nova"),
+            Some((20, 200))
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let unicode_file = dir.path().join("nova_声.pth");
+        std::fs::write(&unicode_file, b"checkpoint").unwrap();
+        assert_eq!(
+            best_checkpoint(dir.path(), "nova").unwrap(),
+            Some(unicode_file)
+        );
+    }
 }

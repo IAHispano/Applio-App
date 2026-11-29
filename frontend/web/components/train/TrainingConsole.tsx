@@ -63,7 +63,7 @@ function pickBestCheckpoint(models: string[], name: string): string {
   if (exact) return exact.raw;
 
   if (candidates.length > 0) return candidates[candidates.length - 1].raw;
-  return `training/${name}/${name}.pth`;
+  return "";
 }
 
 interface TrainingConsoleProps {

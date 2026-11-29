@@ -212,31 +212,19 @@ pub(crate) fn folder_path(
     data: &std::path::Path,
     config_dir: &std::path::Path,
 ) -> std::path::PathBuf {
-    let read_config = || -> Value {
-        std::fs::read(config_dir.join("config.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null)
+    let env_override = |key: &str| {
+        std::env::var_os(key)
+            .or_else(|| applio_api::app_runtime::dotenv_var(data, key))
+            .filter(|value| !value.is_empty())
     };
     match kind {
-        "models" => std::env::var_os("APPLIO_MODELS_DIR")
-            .filter(|value| !value.is_empty())
+        "models" => env_override("APPLIO_MODELS_DIR")
             .map(|override_dir| data.join(override_dir))
             .unwrap_or_else(|| data.join("models")),
-        "outputs" => {
-            if let Some(override_dir) = std::env::var_os("APPLIO_OUTPUTS_DIR")
-                .or_else(|| std::env::var_os("OUTPUTS_DIR"))
-                .filter(|value| !value.is_empty())
-            {
-                return data.join(override_dir);
-            }
-            let config = read_config();
-            config["outputs_dir"]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .map(|path| data.join(path))
-                .unwrap_or_else(|| data.join("outputs"))
-        }
+        "outputs" => env_override("APPLIO_OUTPUTS_DIR")
+            .or_else(|| env_override("OUTPUTS_DIR"))
+            .map(|override_dir| data.join(override_dir))
+            .unwrap_or_else(|| data.join("outputs")),
         "logs" => config_dir.join("app-logs"),
         _ => config_dir.to_path_buf(),
     }
@@ -391,6 +379,7 @@ mod tests {
         assert_eq!(folder_path("preferences", &data, &config), config);
 
         let custom = temp.join("custom-models");
+        let custom_outputs = temp.join("custom-outputs");
         std::fs::write(
             config.join("config.json"),
             json!({"logs_dir": custom}).to_string(),
@@ -400,10 +389,33 @@ mod tests {
 
         std::fs::write(
             config.join("config.json"),
-            json!({"logs_dir": custom, "models_dir": custom}).to_string(),
+            json!({
+                "logs_dir": custom,
+                "models_dir": custom,
+                "outputs_dir": custom_outputs
+            })
+            .to_string(),
         )
         .unwrap();
         assert_eq!(folder_path("models", &data, &config), data.join("models"));
+        assert_eq!(folder_path("outputs", &data, &config), data.join("outputs"));
+
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(
+            data.join(".env"),
+            format!(
+                "APPLIO_MODELS_DIR='{}'\nAPPLIO_OUTPUTS_DIR='{}'\n",
+                custom.display(),
+                custom_outputs.display()
+            ),
+        )
+        .unwrap();
+        if std::env::var_os("APPLIO_MODELS_DIR").is_none() {
+            assert_eq!(folder_path("models", &data, &config), custom);
+        }
+        if std::env::var_os("APPLIO_OUTPUTS_DIR").is_none() {
+            assert_eq!(folder_path("outputs", &data, &config), custom_outputs);
+        }
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

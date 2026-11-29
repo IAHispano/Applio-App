@@ -701,13 +701,19 @@ fn prime_audio() -> Result<PathBuf> {
     std::fs::write(&path, bytes).with_context(|| format!("Write {}", path.display()))?;
     Ok(path)
 }
-fn delete_path(logs: &Path, name: &str) -> Result<PathBuf> {
-    let name = name.replace('\\', "/");
-    let name = name.strip_prefix("logs/").unwrap_or(&name);
-    let root = std::fs::canonicalize(logs)?;
-    let candidate = logs.join(name);
+fn delete_path(root_dir: &Path, name: impl AsRef<Path>) -> Result<PathBuf> {
+    let name = name.as_ref();
+    if name.as_os_str().is_empty()
+        || name
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        bail!("Invalid model path: escapes models directory");
+    }
+    let root = std::fs::canonicalize(root_dir)?;
+    let candidate = root_dir.join(name);
     // Check the lexical path before following links, then check the resolved
-    // path too. Deletes are confined to the logs directory.
+    // path too. Deletes are confined to the selected storage directory.
     let mut lexical = PathBuf::new();
     for part in candidate.components() {
         match part {
@@ -719,7 +725,7 @@ fn delete_path(logs: &Path, name: &str) -> Result<PathBuf> {
         }
     }
     let mut lexical_root = PathBuf::new();
-    for part in logs.components() {
+    for part in root_dir.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
@@ -729,12 +735,12 @@ fn delete_path(logs: &Path, name: &str) -> Result<PathBuf> {
         }
     }
     if lexical == lexical_root || !lexical.starts_with(&lexical_root) {
-        bail!("Invalid model path: escapes logs directory");
+        bail!("Invalid model path: escapes models directory");
     }
     if candidate.exists() {
         let resolved = std::fs::canonicalize(&candidate)?;
         if resolved == root || !resolved.starts_with(&root) {
-            bail!("Invalid model path: escapes logs directory");
+            bail!("Invalid model path: escapes models directory");
         }
     }
     Ok(candidate)
@@ -794,38 +800,57 @@ fn remove_target(logs: &Path, target: &Path) -> Result<(), Error> {
     remove_model_file(logs, target).map_err(Error::internal)
 }
 fn delete_target(runtime: &EngineRuntime, name: &str) -> Result<(PathBuf, PathBuf)> {
-    let normalized = name.replace('\\', "/");
-    if Path::new(name).is_absolute() {
+    let trimmed = crate::storage_paths::trim_logical_input(name);
+    if Path::new(trimmed).is_absolute() {
         for root in [&runtime.models, &runtime.training, &runtime.logs] {
-            if let Ok(target) = delete_path(root, name) {
+            if let Ok(target) = delete_path(root, trimmed) {
                 return Ok((root.clone(), target));
             }
         }
         bail!("Invalid model path: escapes models directory");
     }
-    if let Some(relative) = normalized.strip_prefix("models/") {
-        return Ok((
+    let crate::storage_paths::LogicalPath { root, relative } =
+        crate::storage_paths::parse_logical_path(name).map_err(|err| anyhow::anyhow!(err))?;
+    if relative.as_os_str().is_empty() {
+        bail!("Invalid model path: missing file path");
+    }
+    match root {
+        Some(crate::storage_paths::StorageRoot::Models) => Ok((
             runtime.models.clone(),
-            delete_path(&runtime.models, relative)?,
-        ));
-    }
-    if let Some(relative) = normalized.strip_prefix("training/") {
-        return Ok((
+            delete_path(&runtime.models, &relative)?,
+        )),
+        Some(crate::storage_paths::StorageRoot::Training) => Ok((
             runtime.training.clone(),
-            delete_path(&runtime.training, relative)?,
-        ));
-    }
-    let relative = normalized.strip_prefix("logs/").unwrap_or(&normalized);
-    for root in [&runtime.models, &runtime.training, &runtime.logs] {
-        let candidate = delete_path(root, relative)?;
-        if candidate.exists() {
-            return Ok((root.clone(), candidate));
+            delete_path(&runtime.training, &relative)?,
+        )),
+        Some(crate::storage_paths::StorageRoot::Logs) => {
+            for candidate_root in [&runtime.logs, &runtime.models, &runtime.training] {
+                let candidate = delete_path(candidate_root, &relative)?;
+                if candidate.exists() {
+                    return Ok((candidate_root.clone(), candidate));
+                }
+            }
+            Ok((runtime.logs.clone(), delete_path(&runtime.logs, &relative)?))
         }
+        None => {
+            for candidate_root in [&runtime.models, &runtime.training, &runtime.logs] {
+                let candidate = delete_path(candidate_root, &relative)?;
+                if candidate.exists() {
+                    return Ok((candidate_root.clone(), candidate));
+                }
+            }
+            Ok((
+                runtime.models.clone(),
+                delete_path(&runtime.models, &relative)?,
+            ))
+        }
+        Some(
+            crate::storage_paths::StorageRoot::Weights
+            | crate::storage_paths::StorageRoot::Outputs
+            | crate::storage_paths::StorageRoot::LegacyAudios
+            | crate::storage_paths::StorageRoot::LegacyEngineModels,
+        ) => bail!("Invalid model path: must be under models/, training/, or logs/"),
     }
-    Ok((
-        runtime.models.clone(),
-        delete_path(&runtime.models, relative)?,
-    ))
 }
 async fn remove(
     State(state): State<Arc<Models>>,
@@ -929,30 +954,26 @@ fn resolve_publish_pth(
         ));
     };
 
-    let normalized = raw.replace('\\', "/");
-    if normalized.contains('\0') || Path::new(&normalized).is_absolute() {
-        return Err(Error::input(
-            "pthPath must be a relative path under training/ or logs/",
-        ));
-    }
-    if normalized.starts_with("models/")
-        || normalized.starts_with("weights/")
-        || normalized.starts_with("outputs/")
-    {
-        return Err(Error::input("pthPath must be under training/ or logs/"));
-    }
-    let stripped = normalized
-        .strip_prefix("training/")
-        .or_else(|| normalized.strip_prefix("logs/"))
-        .unwrap_or(&normalized);
+    let parsed = crate::storage_paths::parse_logical_path(raw)
+        .map_err(|_| Error::input("Invalid pthPath"))?;
+    let candidate_roots: &[&PathBuf] = match parsed.root {
+        Some(crate::storage_paths::StorageRoot::Training) => &[&runtime.training],
+        Some(crate::storage_paths::StorageRoot::Logs) => &[&runtime.logs],
+        None => &[&runtime.training, &runtime.logs],
+        Some(
+            crate::storage_paths::StorageRoot::Models
+            | crate::storage_paths::StorageRoot::Weights
+            | crate::storage_paths::StorageRoot::Outputs
+            | crate::storage_paths::StorageRoot::LegacyAudios
+            | crate::storage_paths::StorageRoot::LegacyEngineModels,
+        ) => return Err(Error::input("pthPath must be under training/ or logs/")),
+    };
 
-    let mut clean_parts = Vec::new();
-    for component in Path::new(stripped).components() {
-        match component {
-            Component::Normal(part) => clean_parts.push(part.to_string_lossy().into_owned()),
-            _ => return Err(Error::input("Invalid pthPath")),
-        }
-    }
+    let clean_parts: Vec<String> = parsed
+        .relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
     if clean_parts.is_empty() {
         return Err(Error::input("Invalid pthPath"));
     }
@@ -980,7 +1001,7 @@ fn resolve_publish_pth(
         ));
     }
 
-    for root in source_roots {
+    for &root in candidate_roots {
         let candidate = root.join(&relative);
         if candidate.exists() {
             if !confined_file_in_folder(root, model_name, &candidate).map_err(Error::internal)?
@@ -1418,6 +1439,57 @@ mod tests {
         assert!(delete_target(&runtime, "models/../../escape.pth").is_err());
     }
 
+    #[test]
+    fn delete_prefers_logs_when_both_exist_and_preserves_nested_logs_folder_under_models() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+
+        let logs_voice = runtime.logs.join("voice/voice.pth");
+        let models_voice = runtime.models.join("voice/voice.pth");
+        write(&logs_voice);
+        write(&models_voice);
+
+        let (del_root, target) = delete_target(&runtime, "logs/voice/voice.pth").unwrap();
+        assert_eq!(del_root, runtime.logs);
+        assert_eq!(target, logs_voice);
+        remove_model_file(&del_root, &target).unwrap();
+        assert!(!logs_voice.exists());
+        assert!(models_voice.exists());
+
+        // A model inside a folder literally named `logs` under `models/` must
+        // target `models/logs/logs.pth` (not `models/logs.pth`), and a folder
+        // named `logs` must survive when another file remains or when targeted as a folder.
+        let root_logs_pth = runtime.models.join("logs.pth");
+        let nested_logs_pth = runtime.models.join("logs/logs.pth");
+        let nested_logs_keep = runtime.models.join("logs/other.pth");
+        write(&root_logs_pth);
+        write(&nested_logs_pth);
+        write(&nested_logs_keep);
+
+        let (folder_root, folder_target) = delete_target(&runtime, "models/logs").unwrap();
+        assert_eq!(folder_root, runtime.models);
+        assert_eq!(folder_target, runtime.models.join("logs"));
+        assert_eq!(
+            remove_target(&folder_root, &folder_target).unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(runtime.models.join("logs").is_dir());
+
+        let (del_root, target) = delete_target(&runtime, "models/logs/logs.pth").unwrap();
+        assert_eq!(del_root, runtime.models);
+        assert_eq!(target, nested_logs_pth);
+        // Re-check via absolute path as `remove` route does before deletion.
+        let (recheck_root, recheck_target) =
+            delete_target(&runtime, &path_string(&target)).unwrap();
+        assert_eq!(recheck_root, runtime.models);
+        assert_eq!(recheck_target, nested_logs_pth);
+        remove_model_file(&recheck_root, &recheck_target).unwrap();
+        assert!(!nested_logs_pth.exists());
+        assert!(root_logs_pth.exists());
+        assert!(nested_logs_keep.exists());
+        assert!(runtime.models.join("logs").is_dir());
+    }
+
     fn test_runtime(root: &Path) -> EngineRuntime {
         fs::create_dir_all(root.join("assets")).unwrap();
         fs::write(root.join("assets/config_template.json"), "{}").unwrap();
@@ -1551,10 +1623,32 @@ mod tests {
             "training/other/other.pth",
             "training/hero/../escape.pth",
             "models/hero/hero.pth",
+            "weights/hero/hero.pth",
+            "outputs/hero/hero.pth",
+            "assets/audios/hero/hero.pth",
+            "rvc/models/hero/hero.pth",
         ] {
             let err = publish_model(&runtime, "hero", Some(bad), None).unwrap_err();
             assert_eq!(err.0, StatusCode::BAD_REQUEST, "expected 400 for {bad}");
         }
+
+        // Explicit root does not silently fall back to the other root.
+        fs::write(train_dir.join("hero_10e_100s.pth"), b"train-ckpt").unwrap();
+        let logs_missing =
+            publish_model(&runtime, "hero", Some("logs/hero/hero_10e_100s.pth"), None).unwrap_err();
+        assert_eq!(logs_missing.0, StatusCode::NOT_FOUND);
+
+        let logs_dir = runtime.logs.join("legacy_only");
+        fs::create_dir_all(&logs_dir).unwrap();
+        fs::write(logs_dir.join("legacy_only.pth"), b"logs-ckpt").unwrap();
+        let train_missing = publish_model(
+            &runtime,
+            "legacy_only",
+            Some("training/legacy_only/legacy_only.pth"),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(train_missing.0, StatusCode::NOT_FOUND);
 
         for bad_name in ["", "../escape", "nested/name", "."] {
             let err = publish_model(&runtime, bad_name, None, None).unwrap_err();

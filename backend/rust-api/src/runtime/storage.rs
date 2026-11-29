@@ -1019,23 +1019,6 @@ fn migrate_logs_root(log_root: &Path, roots: &LayoutRoots<'_>) -> Result<()> {
     Ok(())
 }
 
-fn confined_subpath(raw: &str) -> Option<PathBuf> {
-    let mut output = PathBuf::new();
-    for component in Path::new(raw).components() {
-        match component {
-            Component::Normal(part) => output.push(part),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !output.pop() {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-    }
-    (!output.as_os_str().is_empty()).then_some(output)
-}
-
 fn starts_with_fixture(rel: &Path) -> bool {
     rel.components()
         .next()
@@ -1098,26 +1081,28 @@ impl<'a> RebasePaths<'a> {
 fn rebase_logs_string(value: &str, ctx: &RebasePaths<'_>) -> String {
     let roots = ctx.roots;
     let log_roots = &ctx.log_roots;
-    let normalized = value.replace('\\', "/");
-    if let Some(rest) = normalized.strip_prefix("logs/") {
-        let Some(rel) = confined_subpath(rest) else {
-            return value.to_owned();
-        };
-        if starts_with_fixture(&rel) {
-            return value.to_owned();
-        }
-        let slash = rel.to_string_lossy().replace('\\', "/");
-        let in_legacy = log_roots.iter().any(|root| root.join(&rel).exists());
-        if is_clearly_training_rel(&rel) {
-            if roots.training.join(&rel).exists() || !in_legacy {
+    if value == crate::storage_paths::trim_logical_input(value) {
+        if let Ok(crate::storage_paths::LogicalPath {
+            root: Some(crate::storage_paths::StorageRoot::Logs),
+            relative: rel,
+        }) = crate::storage_paths::parse_logical_path(value)
+        {
+            if rel.as_os_str().is_empty() || starts_with_fixture(&rel) {
+                return value.to_owned();
+            }
+            let slash = rel.to_string_lossy().replace('\\', "/");
+            let in_legacy = log_roots.iter().any(|root| root.join(&rel).exists());
+            if is_clearly_training_rel(&rel) {
+                if roots.training.join(&rel).exists() || !in_legacy {
+                    return format!("training/{slash}");
+                }
+            } else if roots.models.join(&rel).exists() {
+                return format!("models/{slash}");
+            } else if roots.training.join(&rel).exists() && !in_legacy {
                 return format!("training/{slash}");
             }
-        } else if roots.models.join(&rel).exists() {
-            return format!("models/{slash}");
-        } else if roots.training.join(&rel).exists() && !in_legacy {
-            return format!("training/{slash}");
+            return value.to_owned();
         }
-        return value.to_owned();
     }
     let path = Path::new(value);
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {

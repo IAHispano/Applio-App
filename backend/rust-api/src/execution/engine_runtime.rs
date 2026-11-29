@@ -431,13 +431,14 @@ impl EngineRuntime {
     }
 
     pub fn resolve_user_path(&self, value: &str) -> Result<PathBuf> {
-        let value = value.trim();
-        let value = value.strip_prefix(['\'', '"']).unwrap_or(value);
-        let value = value.strip_suffix(['\'', '"']).unwrap_or(value);
-        if value.is_empty() {
+        let unquoted = crate::storage_paths::trim_logical_input(value);
+        if unquoted.trim().is_empty() {
             bail!("Path is required");
         }
-        let path = PathBuf::from(value);
+        if unquoted.contains('\0') {
+            bail!("Invalid path");
+        }
+        let path = PathBuf::from(unquoted);
         if path.is_absolute() {
             if path.components().any(|c| matches!(c, Component::ParentDir)) {
                 bail!("Path escapes the selected storage folder");
@@ -450,73 +451,60 @@ impl EngineRuntime {
             }
             bail!("File not found: {}", path.display());
         }
-        let value = value.replace('\\', "/");
-        if value == "models" {
-            return Ok(self.models.clone());
-        }
-        if let Some(relative) = value.strip_prefix("models/") {
-            return Ok(self.models.join(confined_relative(relative)?));
-        }
-        if value == "training" {
-            return Ok(self.training.clone());
-        }
-        if let Some(relative) = value.strip_prefix("training/") {
-            return Ok(self.training.join(confined_relative(relative)?));
-        }
-        if value == "weights" {
-            return Ok(self.weights.clone());
-        }
-        if let Some(relative) = value.strip_prefix("weights/") {
-            let relative = confined_relative(relative)?;
-            return Ok(self.weight_path(&relative));
-        }
-        if value == "outputs" {
-            return Ok(self.outputs.clone());
-        }
-        if let Some(relative) = value.strip_prefix("outputs/") {
-            return Ok(self.outputs.join(confined_relative(relative)?));
-        }
-        if value == "logs" {
-            return Ok(self.logs.clone());
-        }
-        if let Some(relative) = value.strip_prefix("logs/") {
-            let relative = confined_relative(relative)?;
-            let data_logs = self.data.join("logs");
-            for root in [&self.models, &self.training, &self.logs, &data_logs] {
-                let candidate = root.join(&relative);
-                if candidate.exists() {
-                    return Ok(candidate);
+        let crate::storage_paths::LogicalPath { root, relative } =
+            crate::storage_paths::parse_logical_path(value).map_err(|err| anyhow::anyhow!(err))?;
+        let join = |base: &Path| {
+            if relative.as_os_str().is_empty() {
+                base.to_path_buf()
+            } else {
+                base.join(&relative)
+            }
+        };
+        match root {
+            Some(crate::storage_paths::StorageRoot::Models) => Ok(join(&self.models)),
+            Some(crate::storage_paths::StorageRoot::Training) => Ok(join(&self.training)),
+            Some(crate::storage_paths::StorageRoot::Weights) => Ok(join(&self.weights)),
+            Some(crate::storage_paths::StorageRoot::Outputs) => Ok(join(&self.outputs)),
+            Some(crate::storage_paths::StorageRoot::Logs) => {
+                if relative.as_os_str().is_empty() {
+                    return Ok(self.logs.clone());
+                }
+                let data_logs = self.data.join("logs");
+                for root in [&self.logs, &data_logs, &self.models, &self.training] {
+                    let candidate = root.join(&relative);
+                    if candidate.exists() {
+                        return Ok(candidate);
+                    }
+                }
+                Ok(self.logs.join(relative))
+            }
+            Some(crate::storage_paths::StorageRoot::LegacyEngineModels) => {
+                if relative.as_os_str().is_empty() {
+                    Ok(self.weights.clone())
+                } else {
+                    Ok(self.weight_path(&relative))
                 }
             }
-            return Ok(self.logs.join(relative));
-        }
-        if value == "rvc/models" {
-            return Ok(self.weights.clone());
-        }
-        if let Some(relative) = value.strip_prefix("rvc/models/") {
-            let relative = confined_relative(relative)?;
-            return Ok(self.weight_path(&relative));
-        }
-        if value == "assets/audios" {
-            return Ok(if self.outputs.exists() {
-                self.outputs.clone()
-            } else {
-                self.data.join("assets/audios")
-            });
-        }
-        if let Some(relative) = value.strip_prefix("assets/audios/") {
-            let relative = confined_relative(relative)?;
-            let in_outputs = self.outputs.join(&relative);
-            if in_outputs.exists() {
-                return Ok(in_outputs);
+            Some(crate::storage_paths::StorageRoot::LegacyAudios) => {
+                if relative.as_os_str().is_empty() {
+                    return Ok(if self.outputs.exists() {
+                        self.outputs.clone()
+                    } else {
+                        self.data.join("assets/audios")
+                    });
+                }
+                let in_outputs = self.outputs.join(&relative);
+                if in_outputs.exists() {
+                    return Ok(in_outputs);
+                }
+                let legacy = self.data.join("assets/audios").join(&relative);
+                if legacy.exists() {
+                    return Ok(legacy);
+                }
+                Ok(in_outputs)
             }
-            let legacy = self.data.join("assets/audios").join(&relative);
-            if legacy.exists() {
-                return Ok(legacy);
-            }
-            return Ok(in_outputs);
+            None => Ok(self.data.join(relative)),
         }
-        Ok(self.data.join(confined_relative(&value)?))
     }
     pub fn require_file(&self, value: &str) -> Result<PathBuf> {
         let path = self.resolve_user_path(value)?;
@@ -557,10 +545,10 @@ impl EngineRuntime {
                 let mapped = if rel.as_os_str().is_empty() {
                     target.clone()
                 } else {
-                    let Ok(confined) = confined_relative(&rel.to_string_lossy()) else {
+                    if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
                         return None;
-                    };
-                    target.join(confined)
+                    }
+                    target.join(rel)
                 };
                 if mapped.exists() {
                     return Some(mapped);
@@ -695,22 +683,6 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     } else {
         std::env::current_dir()?.join(path)
     })
-}
-fn confined_relative(path: &str) -> Result<PathBuf> {
-    let mut output = PathBuf::new();
-    for component in Path::new(path).components() {
-        match component {
-            Component::Normal(part) => output.push(part),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !output.pop() {
-                    bail!("Path escapes the selected storage folder");
-                }
-            }
-            _ => bail!("Path must stay inside the selected storage folder"),
-        }
-    }
-    Ok(output)
 }
 fn detect_python(data: &Path) -> PathBuf {
     for folder in [".venv", "venv", "env"] {
@@ -856,12 +828,12 @@ mod tests {
         std::fs::write(&in_training, b"trained").unwrap();
         assert_eq!(
             runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
-            in_training
+            in_logs
         );
         std::fs::write(&in_models, b"model").unwrap();
         assert_eq!(
             runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
-            in_models
+            in_logs
         );
         assert_eq!(
             runtime
@@ -884,6 +856,22 @@ mod tests {
             "training/shared/voice.pth"
         );
         assert_eq!(runtime.model_relative(&in_logs), "logs/shared/voice.pth");
+
+        std::fs::remove_file(&in_logs).unwrap();
+        assert_eq!(
+            runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
+            in_models
+        );
+        std::fs::remove_file(&in_models).unwrap();
+        assert_eq!(
+            runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
+            in_training
+        );
+        std::fs::remove_file(&in_training).unwrap();
+        assert_eq!(
+            runtime.resolve_user_path("logs/shared/voice.pth").unwrap(),
+            in_logs
+        );
 
         let out_wav = runtime.outputs.join("web_output_1.wav");
         std::fs::write(&out_wav, b"wav").unwrap();
@@ -986,9 +974,15 @@ mod tests {
         );
         assert_eq!(
             runtime
-                .resolve_user_path("weights/pretraineds/hifi-gan/f0D32k.pth")
+                .resolve_user_path("rvc/models/pretraineds/hifi-gan/f0D32k.pth")
                 .unwrap(),
             legacy_only
+        );
+        assert_eq!(
+            runtime
+                .resolve_user_path("weights/pretraineds/hifi-gan/f0D32k.pth")
+                .unwrap(),
+            runtime.weights.join("pretraineds/hifi-gan/f0D32k.pth")
         );
         assert_eq!(
             runtime

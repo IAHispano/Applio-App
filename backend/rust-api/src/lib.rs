@@ -25,7 +25,9 @@ pub use routes::{
     processing_routes, realtime_routes, report_routes, settings_routes, setup_routes,
     tensorboard_routes, training_routes, uvr_routes, version_routes,
 };
-pub use runtime::{app_runtime, cleaner, locale, metadata_cache, native_host, storage, web_host};
+pub use runtime::{
+    app_runtime, cleaner, locale, metadata_cache, native_host, storage, storage_paths, web_host,
+};
 pub use setup::{setup_install, setup_requirements};
 pub use training::{training_artifacts, training_params};
 

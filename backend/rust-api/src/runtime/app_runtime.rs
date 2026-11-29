@@ -12,6 +12,26 @@ use std::{
 
 pub type Environment = BTreeMap<OsString, OsString>;
 
+/// Read an environment override from `data/.env` when the process environment
+/// does not already define `key`.
+pub fn dotenv_var(data: &Path, key: &str) -> Option<OsString> {
+    if std::env::var_os(key).is_some() {
+        return None;
+    }
+    let dotenv = data.join(".env");
+    if !dotenv.is_file() {
+        return None;
+    }
+    let iter = dotenvy::from_path_iter(dotenv).ok()?;
+    let mut found = None;
+    for (entry_key, value) in iter.flatten() {
+        if entry_key == key {
+            found = Some(OsString::from(value));
+        }
+    }
+    found
+}
+
 pub(crate) fn publish(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("Missing file parent")?)?;
     let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;

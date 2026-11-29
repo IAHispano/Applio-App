@@ -5,4 +5,5 @@ pub mod locale;
 pub mod metadata_cache;
 pub mod native_host;
 pub mod storage;
+pub mod storage_paths;
 pub mod web_host;

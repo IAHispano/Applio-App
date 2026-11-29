@@ -13,21 +13,24 @@ export function matchIndex(model: string, indexes: string[]): string {
   const sameDir = normIndexes.filter((i) => (i.includes("/") ? i.slice(0, i.lastIndexOf("/")) : "") === dir);
   const fileOf = (i: string) => (i.split("/").pop() ?? "").toLowerCase();
   const stemOf = (i: string) => fileOf(i).replace(/\.index$/i, "");
+  const byExact = (list: string[]) => list.find((i) => stemOf(i) === stem);
   const byStem = (list: string[]) => list.find((i) => fileOf(i).startsWith(stem.slice(0, 8)));
   const byBase = (list: string[], inSameDir: boolean) => {
     if (!baseStem) return undefined;
     const exact = inSameDir || baseStem.length >= 2 ? list.find((i) => stemOf(i) === baseStem) : undefined;
     if (exact) return exact;
-    if (inSameDir) return list.find((i) => fileOf(i).startsWith(baseStem));
-    if (baseStem.length >= 4) {
+    if (inSameDir || baseStem.length >= 4) {
       return list.find((i) => fileOf(i).startsWith(`${baseStem}_`) || fileOf(i).startsWith(`${baseStem}-`));
     }
     return undefined;
   };
   const matchedNorm =
     sameDir.length > 0
-      ? byBase(sameDir, true) || byStem(sameDir) || (sameDir.length === 1 ? sameDir[0] : "")
-      : byStem(normIndexes) || byBase(normIndexes, false) || "";
+      ? byExact(sameDir) ||
+        byBase(sameDir, true) ||
+        byStem(sameDir) ||
+        (sameDir.length === 1 ? sameDir[0] : "")
+      : byExact(normIndexes) || byBase(normIndexes, false) || byStem(normIndexes) || "";
   if (!matchedNorm) return "";
   const matchedIdx = normIndexes.indexOf(matchedNorm);
   return matchedIdx >= 0 ? indexes[matchedIdx] : matchedNorm;
