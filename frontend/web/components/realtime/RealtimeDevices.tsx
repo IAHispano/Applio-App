@@ -42,7 +42,7 @@ export default function RealtimeDevices({ controls }: { controls: RealtimeDevice
         <FormField label={t("Input Device")} htmlFor="rt-in-dev" required>
           <CustomSelect
             id="rt-in-dev"
-            value={inDev}
+            value={inputs.some((device) => device.id === inDev) ? inDev : ""}
             onChange={(e) => setInDev(e.target.value)}
             className="w-full"
             description={t(SETTING_HELP.inputDevice)}
@@ -60,7 +60,7 @@ export default function RealtimeDevices({ controls }: { controls: RealtimeDevice
         <FormField label={t("Output Device")} htmlFor="rt-out-dev" required>
           <CustomSelect
             id="rt-out-dev"
-            value={outDev}
+            value={outputs.some((device) => device.id === outDev) ? outDev : ""}
             onChange={(e) => setOutDev(e.target.value)}
             className="w-full"
             description={t(SETTING_HELP.outputDevice)}

@@ -86,6 +86,9 @@ jobs:
           hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mountpoint"
           trap 'hdiutil detach "$mountpoint"' EXIT
           codesign --verify --deep --strict --verbose=2 "$mountpoint/Applio.app"
+          entitlements="$RUNNER_TEMP/applio-entitlements.plist"
+          codesign -d --entitlements - --xml "$mountpoint/Applio.app" > "$entitlements"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$entitlements")" = true
           executable=$(find "$mountpoint/Applio.app/Contents/MacOS" -type f -perm +111 -print -quit)
           test -n "$executable" && echo "macOS executable: $executable"
       - name: Upload installers for platform acceptance tests

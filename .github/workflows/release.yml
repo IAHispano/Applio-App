@@ -206,6 +206,9 @@ jobs:
           tar -xzf "${updater[0]}" -C "$check_dir/updater"
           for bundle in "$mountpoint" "$check_dir/zip" "$check_dir/updater"; do
             codesign --verify --deep --strict --verbose=2 "$bundle/Applio.app"
+            entitlements="$check_dir/applio-entitlements.plist"
+            codesign -d --entitlements - --xml "$bundle/Applio.app" > "$entitlements"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$entitlements")" = true
           done
 
       - name: Upload build artifacts
