@@ -10,7 +10,10 @@
     }
   },
   "build": {
-    "beforeDevCommand": "pnpm prepare:dev",
+    "beforeDevCommand": {
+      "script": "pnpm prepare:dev",
+      "wait": true
+    },
     "beforeBuildCommand": "pnpm prepare:release",
     "frontendDist": "../ui"
   },
