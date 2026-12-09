@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "この接続リクエストは期限切れです。",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "この試験的な接続はCloudflareのHTTPSリレーを使用します。通信はCloudflareを経由し、デバイス間でエンドツーエンド暗号化されません。",
   "This invitation has expired. Create a new link on the host computer.": "招待の有効期限が切れています。ホストコンピューターで新しいリンクを作成してください。",
+  "This permanently deletes {name} from disk and frees {size}.": "ディスクから {name} を完全に削除し、{size} を解放します。",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "このレポートは別のフォルダーのものです。コピーを準備する前に現在のフォルダーをスキャンしてください。",
   "Timbre for formant shifting": "フォルマントシフトの音色",
   "Time from sending a block until converted audio returns, including processing.": "ブロック送信から変換音声の受信までの時間です。処理時間も含みます。",

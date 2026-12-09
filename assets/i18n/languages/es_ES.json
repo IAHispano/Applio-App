@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "Esta solicitud de conexión expiró.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "Esta conexión experimental utiliza el relé HTTPS de Cloudflare. El tráfico pasa por Cloudflare; no está cifrado de extremo a extremo entre tus dispositivos.",
   "This invitation has expired. Create a new link on the host computer.": "Esta invitación ha caducado. Crea un nuevo enlace en el ordenador principal.",
+  "This permanently deletes {name} from disk and frees {size}.": "Esto elimina permanentemente {name} del disco y libera {size}.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "Este informe pertenece a otra carpeta. Escanea la carpeta actual antes de preparar una copia.",
   "Timbre for formant shifting": "Timbre para el desplazamiento de formantes",
   "Time from sending a block until converted audio returns, including processing.": "Tiempo desde enviar un bloque hasta recibir el audio convertido, incluido el procesamiento.",

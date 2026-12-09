@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "Permintaan koneksi ini telah kedaluwarsa.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "Koneksi eksperimental ini menggunakan relai HTTPS Cloudflare. Lalu lintas melewati Cloudflare; tidak menggunakan enkripsi ujung ke ujung antara perangkat Anda.",
   "This invitation has expired. Create a new link on the host computer.": "Undangan ini kedaluwarsa. Buat tautan baru di komputer utama.",
+  "This permanently deletes {name} from disk and frees {size}.": "Ini menghapus {name} secara permanen dari disk dan membebaskan {size}.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "Laporan ini milik folder lain. Pindai folder saat ini sebelum menyiapkan salinan.",
   "Timbre for formant shifting": "Warna suara untuk pergeseran forman",
   "Time from sending a block until converted audio returns, including processing.": "Waktu dari pengiriman blok hingga audio konversi diterima, termasuk pemrosesan.",

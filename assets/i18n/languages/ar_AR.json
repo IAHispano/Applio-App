@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "انتهت صلاحية طلب الاتصال هذا.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "يستخدم هذا الاتصال التجريبي وسيط HTTPS من Cloudflare. تمر البيانات عبر Cloudflare؛ ولا تُشفّر بين أجهزتك تشفيرًا من طرف إلى طرف.",
   "This invitation has expired. Create a new link on the host computer.": "انتهت صلاحية هذه الدعوة. أنشئ رابطًا جديدًا على الكمبيوتر المضيف.",
+  "This permanently deletes {name} from disk and frees {size}.": "سيؤدي هذا إلى حذف {name} نهائيًا من القرص وتحرير {size}.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "هذا التقرير يخص مجلدًا آخر. افحص المجلد الحالي قبل تجهيز نسخة.",
   "Timbre for formant shifting": "الجرس الصوتي لإزاحة الترددات",
   "Time from sending a block until converted audio returns, including processing.": "الوقت من إرسال الكتلة إلى استلام الصوت المحوّل، بما فيه المعالجة.",

@@ -1599,6 +1599,7 @@
   "This connection request has expired.": "This connection request has expired.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.",
   "This invitation has expired. Create a new link on the host computer.": "This invitation has expired. Create a new link on the host computer.",
+  "This permanently deletes {name} from disk and frees {size}.": "This permanently deletes {name} from disk and frees {size}.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "This report belongs to another folder. Scan the current folder before preparing a copy.",
   "Timbre for formant shifting": "Timbre for formant shifting",
   "Time from sending a block until converted audio returns, including processing.": "Time from sending a block until converted audio returns, including processing.",

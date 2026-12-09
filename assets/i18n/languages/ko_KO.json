@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "이 연결 요청이 만료되었습니다.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "이 실험적 연결은 Cloudflare의 HTTPS 릴레이를 사용합니다. 트래픽은 Cloudflare를 통과하며 기기 간 종단 간 암호화가 적용되지 않습니다.",
   "This invitation has expired. Create a new link on the host computer.": "초대가 만료되었습니다. 호스트 컴퓨터에서 새 링크를 만드세요.",
+  "This permanently deletes {name} from disk and frees {size}.": "디스크에서 {name}을(를) 영구적으로 삭제하고 {size}을(를) 확보합니다.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "이 보고서는 다른 폴더의 것입니다. 복사본을 준비하기 전에 현재 폴더를 스캔하세요.",
   "Timbre for formant shifting": "포먼트 시프팅을 위한 음색",
   "Time from sending a block until converted audio returns, including processing.": "블록을 보낸 뒤 변환 오디오를 받을 때까지의 시간으로 처리 시간을 포함합니다.",

@@ -11,8 +11,8 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use axum::{
-    extract::{DefaultBodyLimit, Request, State},
-    routing::{get, post},
+    extract::{DefaultBodyLimit, Path as UrlPath, Request, State},
+    routing::{delete, get, post},
     Json, Router,
 };
 use regex::Regex;
@@ -30,6 +30,7 @@ struct Uvr {
 pub fn router(engine: Arc<NativeEngine>) -> Router {
     Router::new()
         .route("/api/uvr/models", get(models))
+        .route("/api/uvr/models/{id}", delete(delete_model))
         .route("/api/uvr/variants", get(variants))
         .route("/api/uvr/custom-models", post(custom_models))
         .route("/api/uvr/separate", post(separate))
@@ -57,28 +58,39 @@ fn with_download_status(data_root: &Path, catalog: Value) -> Value {
     let uvr_root = data_root.join("rvc/models/uvr");
     let mut list = catalog["models"].as_array().cloned().unwrap_or_default();
     for model in &mut list {
-        let key = model["key"].as_str().unwrap_or_default();
+        let key = model["key"].as_str().unwrap_or_default().to_owned();
         let files: Vec<&str> = model["files"]
             .as_array()
             .map(|items| items.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        let mut size = 0;
         let downloaded = !key.is_empty()
             && !files.is_empty()
             && files.iter().all(|name| {
-                std::fs::metadata(uvr_root.join(key).join(name))
-                    .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+                std::fs::metadata(uvr_root.join(&key).join(name)).is_ok_and(|meta| {
+                    let present = meta.is_file() && meta.len() > 0;
+                    if present {
+                        size += meta.len();
+                    }
+                    present
+                })
             });
         if let Some(obj) = model.as_object_mut() {
             obj.remove("key");
             obj.remove("files");
+            obj.insert("id".into(), key.into());
             obj.insert("downloaded".into(), Value::Bool(downloaded));
+            if downloaded {
+                obj.insert("size".into(), size.into());
+            }
         }
     }
     list.sort_by_key(|model| !model["downloaded"].as_bool().unwrap_or(false));
     json!({ "models": list })
 }
-async fn models(State(state): State<Arc<Uvr>>) -> Result<Json<Value>, Error> {
-    let engine = &state.engine;
+// The catalog with its storage keys and file lists intact; the HTTP response
+// strips them, but deletion needs them to locate the model directory.
+async fn load_catalog(engine: &NativeEngine, cache: &MetadataCache) -> Result<Value, Error> {
     let path = engine.runtime.code.join("uvr/models.py");
     // User models live in data ("rvc/models/uvr/custom_models.json"); a change
     // there must refresh the cached catalog without an app restart.
@@ -86,24 +98,100 @@ async fn models(State(state): State<Arc<Uvr>>) -> Result<Json<Value>, Error> {
         .runtime
         .data
         .join("rvc/models/uvr/custom_models.json");
-    let (models,_)=state.catalog.get_with_stamps(&path,Some(&custom),||async {
-        let spec=engine.runtime.python_command(["uvr/separate.py","--list-models"])?;
-        let result=ManagedProcess::run(&spec,&engine.cancellation_token(),|_,_|{}).await?;
-        result.ensure_success()?;
-        let catalog=json_result(&result.stdout)?;
-        let models=catalog["models"].as_array().context("Model catalog returned no data.")?;
-        let models:Result<Vec<_>>=models.iter().map(|model|{
-            let stems=model["stems"].as_array().context("Invalid model catalog stems")?;
-            let stems:Result<Vec<_>>=stems.iter().map(|stem|stem.as_str().map(title).context("Invalid stem label")).collect();
-            Ok(json!({"key":model["key"],"files":model["files"],"filename":model["filename"],"name":model["label"],"type":model["arch"].as_str().unwrap_or_default().to_uppercase(),"stems":stems?,"target_stem":model["target"].as_str().map(title)}))
-        }).collect();
-        Ok(json!({"models":models?}))
-    }).await.map_err(Error::internal)?;
+    let (models, _) = cache
+        .get_with_stamps(&path, Some(&custom), || async {
+            let spec = engine.runtime.python_command(["uvr/separate.py", "--list-models"])?;
+            let result =
+                ManagedProcess::run(&spec, &engine.cancellation_token(), |_, _| {}).await?;
+            result.ensure_success()?;
+            let catalog = json_result(&result.stdout)?;
+            let models = catalog["models"]
+                .as_array()
+                .context("Model catalog returned no data.")?;
+            let models: Result<Vec<_>> = models
+                .iter()
+                .map(|model| {
+                    let stems = model["stems"]
+                        .as_array()
+                        .context("Invalid model catalog stems")?;
+                    let stems: Result<Vec<_>> = stems
+                        .iter()
+                        .map(|stem| stem.as_str().map(title).context("Invalid stem label"))
+                        .collect();
+                    Ok(json!({"key":model["key"],"files":model["files"],"filename":model["filename"],"name":model["label"],"type":model["arch"].as_str().unwrap_or_default().to_uppercase(),"stems":stems?,"target_stem":model["target"].as_str().map(title)}))
+                })
+                .collect();
+            Ok(json!({"models":models?}))
+        })
+        .await
+        .map_err(Error::internal)?;
+    Ok(models)
+}
+async fn models(State(state): State<Arc<Uvr>>) -> Result<Json<Value>, Error> {
+    let engine = &state.engine;
+    let models = load_catalog(engine, &state.catalog).await?;
     let data_root = engine.runtime.data.clone();
     let catalog = tokio::task::spawn_blocking(move || with_download_status(&data_root, models))
         .await
         .map_err(Error::internal)?;
     Ok(Json(catalog))
+}
+// A catalog key is a directory name, never a path: reject separators so an
+// edited custom_models.json cannot point deletion outside the model root.
+fn model_directory(data_root: &Path, key: &str) -> Option<std::path::PathBuf> {
+    if key.is_empty() || key == "." || key == ".." || key.contains(['/', '\\']) {
+        return None;
+    }
+    Some(data_root.join("rvc/models/uvr").join(key))
+}
+async fn remove_custom_entry(data_root: &Path, key: &str) -> Result<()> {
+    let path = data_root.join("rvc/models/uvr/custom_models.json");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let bytes = tokio::fs::read(&path).await?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(());
+    }
+    let mut entries: Vec<Value> = serde_json::from_slice(&bytes)?;
+    let before = entries.len();
+    entries.retain(|entry| entry["key"] != key);
+    if entries.len() == before {
+        return Ok(());
+    }
+    let tmp = path.with_extension("json.tmp");
+    tokio::fs::write(&tmp, serde_json::to_vec_pretty(&entries)?).await?;
+    tokio::fs::rename(&tmp, &path).await?;
+    Ok(())
+}
+async fn delete_model(
+    State(state): State<Arc<Uvr>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<Value>, Error> {
+    let engine = &state.engine;
+    let catalog = load_catalog(engine, &state.catalog).await?;
+    let known = catalog["models"].as_array().is_some_and(|list| {
+        list.iter()
+            .any(|model| model["key"].as_str() == Some(id.as_str()))
+    });
+    let directory = model_directory(&engine.runtime.data, &id)
+        .filter(|_| known)
+        .ok_or_else(|| {
+            Error(
+                axum::http::StatusCode::NOT_FOUND,
+                json!({"error": "Model not found."}),
+            )
+        })?;
+    if !directory.is_dir() {
+        return Err(Error::input("The model is not downloaded."));
+    }
+    tokio::fs::remove_dir_all(&directory)
+        .await
+        .map_err(Error::internal)?;
+    remove_custom_entry(&engine.runtime.data, &id)
+        .await
+        .map_err(Error::internal)?;
+    Ok(Json(json!({"ok": true})))
 }
 pub(crate) fn cli_args(params: &Value, input: &Path, output: &Path) -> Vec<String> {
     let mut args = vec![
@@ -1024,5 +1112,43 @@ else:
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["key"], "a");
+    }
+
+    #[test]
+    fn model_directory_accepts_catalog_keys_only() {
+        let root = Path::new("/data");
+        assert_eq!(
+            model_directory(root, "mdx-main"),
+            Some(root.join("rvc/models/uvr/mdx-main"))
+        );
+        for key in ["", ".", "..", "../outside", "a/b", r"a\b"] {
+            assert_eq!(model_directory(root, key), None, "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn remove_custom_entry_drops_only_the_deleted_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rvc/models/uvr/custom_models.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!([
+                {"key": "keep", "label": "Keep"},
+                {"key": "gone", "label": "Gone"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        remove_custom_entry(dir.path(), "gone").await.unwrap();
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["key"], "keep");
+        // A file without the entry (or without a custom file) is left alone.
+        remove_custom_entry(dir.path(), "missing").await.unwrap();
+        remove_custom_entry(&dir.path().join("other"), "gone")
+            .await
+            .unwrap();
     }
 }

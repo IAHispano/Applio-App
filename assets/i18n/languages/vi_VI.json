@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "Yêu cầu kết nối này đã hết hạn.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "Kết nối thử nghiệm này sử dụng bộ chuyển tiếp HTTPS của Cloudflare. Lưu lượng đi qua Cloudflare; không được mã hóa đầu cuối giữa các thiết bị của bạn.",
   "This invitation has expired. Create a new link on the host computer.": "Lời mời đã hết hạn. Tạo liên kết mới trên máy chủ.",
+  "This permanently deletes {name} from disk and frees {size}.": "Thao tác này sẽ xóa vĩnh viễn {name} khỏi ổ đĩa và giải phóng {size}.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "Báo cáo này thuộc thư mục khác. Quét thư mục hiện tại trước khi chuẩn bị bản sao.",
   "Timbre for formant shifting": "Âm sắc cho dịch chuyển formant",
   "Time from sending a block until converted audio returns, including processing.": "Thời gian từ khi gửi khối đến khi nhận âm thanh chuyển đổi, gồm xử lý.",

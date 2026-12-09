@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "Bu bağlantı isteğinin süresi doldu.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "Bu deneysel bağlantı Cloudflare’ın HTTPS aktarıcısını kullanır. Trafik Cloudflare üzerinden geçer; cihazlarınız arasında uçtan uca şifrelenmez.",
   "This invitation has expired. Create a new link on the host computer.": "Bu davetin süresi doldu. Ana bilgisayarda yeni bir bağlantı oluşturun.",
+  "This permanently deletes {name} from disk and frees {size}.": "{name} diskten kalıcı olarak silinir ve {size} boşaltılır.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "Bu rapor başka bir klasöre ait. Kopya hazırlamadan önce geçerli klasörü tarayın.",
   "Timbre for formant shifting": "Formant kaydırma için tını",
   "Time from sending a block until converted audio returns, including processing.": "Bloğun gönderilmesinden dönüştürülmüş sesin dönmesine kadar geçen süre; işleme dahildir.",

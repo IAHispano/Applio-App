@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "यह कनेक्शन अनुरोध समाप्त हो गया है।",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "यह प्रयोगात्मक कनेक्शन Cloudflare के HTTPS रिले का उपयोग करता है। ट्रैफ़िक Cloudflare से होकर गुजरता है; आपके डिवाइसों के बीच एंड-टू-एंड एन्क्रिप्शन नहीं होता।",
   "This invitation has expired. Create a new link on the host computer.": "यह निमंत्रण समाप्त हो गया है। मुख्य कंप्यूटर पर नया लिंक बनाएँ।",
+  "This permanently deletes {name} from disk and frees {size}.": "यह {name} को डिस्क से स्थायी रूप से हटाता है और {size} खाली करता है।",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "यह रिपोर्ट दूसरे फ़ोल्डर की है। प्रति बनाने से पहले मौजूदा फ़ोल्डर स्कैन करें।",
   "Timbre for formant shifting": "फोर्मेंट शिफ्टिंग के लिए टिम्बर",
   "Time from sending a block until converted audio returns, including processing.": "ब्लॉक भेजने से बदला ऑडियो मिलने तक का समय, प्रोसेसिंग सहित।",

@@ -9,6 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
   Split,
+  Trash2,
   Wand2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,24 +27,27 @@ import {
   CustomSelect,
   Disclosure,
   IconButton,
+  Modal,
   SliderField,
   ToggleField,
 } from "@/components/ui";
 import AudioDropzone from "@/components/ui/AudioDropzone";
 import SettingHelp from "@/components/ui/SettingHelp";
-import { apiGet, errMsg, postForm } from "@/lib/api";
+import { apiGet, apiSend, errMsg, postForm } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { SETTING_HELP } from "@/lib/setting-help";
 import { usePersistentJob } from "@/lib/useJob";
 import { useWorkspaceState } from "@/lib/workspace-state";
 
 interface UvrModel {
+  id: string;
   filename: string;
   name: string;
   type: string;
   stems: string[];
   target_stem: string | null;
   downloaded?: boolean;
+  size?: number;
 }
 
 interface UvrStem {
@@ -95,6 +99,17 @@ function pickDefaultModel(models: UvrModel[]): string {
   return vocals?.filename ?? models[0]?.filename ?? "";
 }
 
+function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(unit >= 3 ? 1 : 0)} ${units[unit]}`;
+}
+
 export default function UvrPage() {
   const { t } = useI18n();
   const [models, setModels] = useWorkspaceState<UvrModel[]>("page:audio-separator:models", []);
@@ -144,8 +159,12 @@ export default function UvrPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { job } = activity;
+  const running = job?.status === "running" || job?.status === "queued";
 
   const [importOpen, setImportOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<UvrModel | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const modelsRequest = useRef(0);
   const loadModels = useCallback(
@@ -224,8 +243,20 @@ export default function UvrPage() {
         label: m.name,
         description: (m.stems ?? []).map((stem) => t(stem)).join(" / "),
         badge: m.downloaded ? t("Downloaded") : m.type,
+        // Deleting the files while a separation still needs them would break it.
+        action:
+          m.downloaded && !running
+            ? {
+                label: `${t("Delete model")}: ${m.name}`,
+                icon: <Trash2 size={13} />,
+                onAction: () => {
+                  setDeleteError("");
+                  setDeleteTarget(m);
+                },
+              }
+            : undefined,
       })),
-    [models, t],
+    [models, t, running],
   );
   const modelStems = useMemo(() => {
     const list = (selectedModel?.stems ?? []).filter((s) => s && s !== "Unknown");
@@ -309,7 +340,39 @@ export default function UvrPage() {
     () => ((job?.result?.stems as UvrStem[] | undefined) ?? []).filter((s) => s?.file),
     [job],
   );
-  const running = job?.status === "running" || job?.status === "queued";
+
+  // The dropdown often closes under the dialog; return focus to its trigger
+  // only when the dialog could not restore focus to the menu itself.
+  function restoreSelectFocus() {
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        document.getElementById("uvr-model")?.focus();
+      }
+    });
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await apiSend(`/api/uvr/models/${encodeURIComponent(deleteTarget.id)}`, "DELETE");
+      setDeleteTarget(null);
+      await loadModels(false);
+      restoreSelectFocus();
+    } catch (e) {
+      setDeleteError(errMsg(e));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function closeDelete() {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setDeleteError("");
+    restoreSelectFocus();
+  }
 
   function resetSettings() {
     if (arch === "VR") {
@@ -936,6 +999,28 @@ export default function UvrPage() {
         onClose={() => setImportOpen(false)}
         onImported={handleImported}
       />
+
+      <Modal isOpen={deleteTarget !== null} onClose={closeDelete} title={t("Delete Model?")} size="sm" danger>
+        <p className="text-sm text-neutral-300 m-0">
+          {t("This permanently deletes {name} from disk and frees {size}.", {
+            name: deleteTarget?.name ?? "",
+            size: formatBytes(deleteTarget?.size ?? 0),
+          })}
+        </p>
+        {deleteError && (
+          <Alert variant="error" onDismiss={() => setDeleteError("")}>
+            {deleteError}
+          </Alert>
+        )}
+        <div className="modal-footer mt-4">
+          <Button variant="ghost" onClick={closeDelete} disabled={deleting}>
+            {t("Cancel")}
+          </Button>
+          <Button variant="danger" onClick={confirmDelete} loading={deleting}>
+            {deleting ? t("Deleting…") : t("Delete Model")}
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

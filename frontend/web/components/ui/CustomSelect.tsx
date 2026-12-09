@@ -9,12 +9,21 @@ import { PITCH_METHOD_HELP } from "@/lib/setting-help";
 import { useDialogPortalTarget } from "./Dialog";
 import SettingHelp from "./SettingHelp";
 
+export interface CustomSelectOptionAction {
+  /** Accessible name, also used as the tooltip. */
+  label: string;
+  icon?: React.ReactNode;
+  onAction: () => void;
+}
+
 export interface CustomSelectOption {
   value: string;
   label: string;
   description?: string;
   badge?: string;
   disabled?: boolean;
+  /** Trailing row action, e.g. deleting a downloaded model. */
+  action?: CustomSelectOptionAction;
 }
 
 export interface CustomSelectChangeEvent {
@@ -100,6 +109,7 @@ export default function CustomSelect({
             description: item.description,
             badge: item.badge,
             disabled: item.disabled,
+            action: item.action,
           });
         }
       }
@@ -364,6 +374,13 @@ export default function CustomSelect({
         const target = navRows[highlightedIndex];
         if (!target.disabled) handleSelect(target.value);
       }
+    } else if (e.key === "Delete" && !search && highlightedIndex >= 0) {
+      // Keyboard path to a row action; with search text, Delete edits it.
+      const action = navRows[highlightedIndex]?.action;
+      if (action) {
+        e.preventDefault();
+        action.onAction();
+      }
     }
   };
 
@@ -377,6 +394,32 @@ export default function CustomSelect({
     if (option.disabled) return;
     revealHighlight.current = false;
     setHighlightedValue(option.value);
+  }
+  // An option is already a button, so its row action renders as a sibling
+  // overlay: nesting a button inside another would be invalid and unreachable.
+  // The base button styles (background, border, padding) are reset here so the
+  // icon reads as a bare affordance, not a boxed control inside the row.
+  function rowAction(option: CustomSelectOption) {
+    const action = option.action;
+    if (!action) return null;
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={action.label}
+        title={action.label}
+        // Keep focus in the combobox so the menu keeps its keyboard flow.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          action.onAction();
+        }}
+        className="menu-row-action absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md transition-colors"
+      >
+        {action.icon}
+      </button>
+    );
   }
   function moveHighlight(direction: number) {
     if (!filteredOptions.length) return;
@@ -539,38 +582,48 @@ export default function CustomSelect({
                               {header}
                             </div>
                           )}
-                          <button
-                            type="button"
-                            role="option"
-                            ref={highlightedIndex === idx ? activeOptionRef : undefined}
-                            id={`${id}-opt-${idx}`}
-                            tabIndex={-1}
-                            aria-selected={isSelected}
-                            data-active={highlightedIndex === idx || undefined}
-                            aria-setsize={filteredOptions.length}
-                            aria-posinset={idx + 1}
-                            disabled={opt.disabled}
-                            onClick={() => !opt.disabled && handleSelect(opt.value)}
-                            onMouseEnter={() => highlightFromPointer(opt)}
-                            className={`menu-option w-full px-3.5 py-2 text-xs scroll-mt-6 flex items-center justify-between text-left cursor-pointer border-0 rounded-none bg-transparent ${
-                              isSelected ? "text-white font-bold" : "text-neutral-400 hover:text-neutral-200"
-                            } ${opt.disabled ? "opacity-35 cursor-not-allowed" : ""}`}
-                          >
-                            <div className="min-w-0 flex-1 flex flex-col">
-                              <span className="truncate">{opt.label}</span>
-                              {opt.description && (
-                                <span className="text-[10px] truncate text-neutral-500">
-                                  {opt.description}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                              {opt.badge && (
-                                <span className="text-[10px] font-sans text-neutral-500">{opt.badge}</span>
-                              )}
-                              {isSelected && <Check size={14} className="text-white shrink-0" />}
-                            </div>
-                          </button>
+                          {/* The action must center on the option row, so the
+                              letter header stays outside the positioned box. */}
+                          <div className="relative">
+                            <button
+                              type="button"
+                              role="option"
+                              ref={highlightedIndex === idx ? activeOptionRef : undefined}
+                              id={`${id}-opt-${idx}`}
+                              tabIndex={-1}
+                              aria-selected={isSelected}
+                              data-active={highlightedIndex === idx || undefined}
+                              aria-setsize={filteredOptions.length}
+                              aria-posinset={idx + 1}
+                              disabled={opt.disabled}
+                              onClick={() => !opt.disabled && handleSelect(opt.value)}
+                              onMouseEnter={() => highlightFromPointer(opt)}
+                              // The row padding lives in an unlayered rule, so the
+                              // action gutter must be inline to leave room for it.
+                              style={opt.action ? { paddingRight: "2.5rem" } : undefined}
+                              className={`menu-option w-full px-3.5 py-2 text-xs scroll-mt-6 flex items-center justify-between text-left cursor-pointer border-0 rounded-none bg-transparent ${
+                                isSelected
+                                  ? "text-white font-bold"
+                                  : "text-neutral-400 hover:text-neutral-200"
+                              } ${opt.disabled ? "opacity-35 cursor-not-allowed" : ""}`}
+                            >
+                              <div className="min-w-0 flex-1 flex flex-col">
+                                <span className="truncate">{opt.label}</span>
+                                {opt.description && (
+                                  <span className="text-[10px] truncate text-neutral-500">
+                                    {opt.description}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                                {opt.badge && (
+                                  <span className="text-[10px] font-sans text-neutral-500">{opt.badge}</span>
+                                )}
+                                {isSelected && <Check size={14} className="text-white shrink-0" />}
+                              </div>
+                            </button>
+                            {rowAction(opt)}
+                          </div>
                         </div>
                       );
                     });
@@ -586,38 +639,41 @@ export default function CustomSelect({
                   const isSelected = opt.value === selectedValue;
 
                   return (
-                    <button
-                      key={`${opt.value}-${opt.label}`}
-                      type="button"
-                      role="option"
-                      ref={highlightedIndex === idx ? activeOptionRef : undefined}
-                      id={`${id}-opt-${idx}`}
-                      tabIndex={-1}
-                      aria-selected={isSelected}
-                      data-active={highlightedIndex === idx || undefined}
-                      disabled={opt.disabled}
-                      onClick={() => !opt.disabled && handleSelect(opt.value)}
-                      onMouseEnter={() => highlightFromPointer(opt)}
-                      className={`menu-option w-full px-3.5 py-2 text-xs flex items-center justify-between text-left cursor-pointer border-0 rounded-none bg-transparent ${
-                        isSelected ? "text-white font-bold" : "text-neutral-400 hover:text-neutral-200"
-                      } ${opt.disabled ? "opacity-35 cursor-not-allowed" : ""}`}
-                    >
-                      <div className="min-w-0 flex-1 flex flex-col">
-                        <span className="truncate">{opt.label}</span>
-                        {opt.description && (
-                          <span className="text-[11px] whitespace-normal leading-relaxed text-neutral-400">
-                            {opt.description}
-                          </span>
-                        )}
-                      </div>
+                    <div key={`${opt.value}-${opt.label}`} className="relative">
+                      <button
+                        type="button"
+                        role="option"
+                        ref={highlightedIndex === idx ? activeOptionRef : undefined}
+                        id={`${id}-opt-${idx}`}
+                        tabIndex={-1}
+                        aria-selected={isSelected}
+                        data-active={highlightedIndex === idx || undefined}
+                        disabled={opt.disabled}
+                        onClick={() => !opt.disabled && handleSelect(opt.value)}
+                        onMouseEnter={() => highlightFromPointer(opt)}
+                        style={opt.action ? { paddingRight: "2.5rem" } : undefined}
+                        className={`menu-option w-full px-3.5 py-2 text-xs flex items-center justify-between text-left cursor-pointer border-0 rounded-none bg-transparent ${
+                          isSelected ? "text-white font-bold" : "text-neutral-400 hover:text-neutral-200"
+                        } ${opt.disabled ? "opacity-35 cursor-not-allowed" : ""}`}
+                      >
+                        <div className="min-w-0 flex-1 flex flex-col">
+                          <span className="truncate">{opt.label}</span>
+                          {opt.description && (
+                            <span className="text-[11px] whitespace-normal leading-relaxed text-neutral-400">
+                              {opt.description}
+                            </span>
+                          )}
+                        </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                        {opt.badge && (
-                          <span className="text-[10px] font-sans text-neutral-500">{opt.badge}</span>
-                        )}
-                        {isSelected && <Check size={14} className="text-white shrink-0" />}
-                      </div>
-                    </button>
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                          {opt.badge && (
+                            <span className="text-[10px] font-sans text-neutral-500">{opt.badge}</span>
+                          )}
+                          {isSelected && <Check size={14} className="text-white shrink-0" />}
+                        </div>
+                      </button>
+                      {rowAction(opt)}
+                    </div>
                   );
                 })
               )}

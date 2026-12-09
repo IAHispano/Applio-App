@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "此连接请求已过期。",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "此实验性连接使用 Cloudflare 的 HTTPS 中继。流量经过 Cloudflare；你的设备之间没有端到端加密。",
   "This invitation has expired. Create a new link on the host computer.": "此邀请已过期。请在主机上创建新链接。",
+  "This permanently deletes {name} from disk and frees {size}.": "这将从磁盘永久删除 {name} 并释放 {size}。",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "此报告属于其他文件夹。准备副本前请扫描当前文件夹。",
   "Timbre for formant shifting": "用于共振峰移位的音色",
   "Time from sending a block until converted audio returns, including processing.": "从发送音频块到收到转换音频的时间，包含处理时间。",

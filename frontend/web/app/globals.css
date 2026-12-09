@@ -1192,6 +1192,23 @@ button.menu-option[data-active="true"] {
 button.menu-option svg {
   color: var(--accent);
 }
+/* Icon-only row action inside a menu option (e.g. deleting a downloaded
+   model). Unlayered like the option rules above so the layered button
+   baseline never paints a box or a hover fill inside the row. */
+button.menu-row-action {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  filter: none;
+  color: var(--muted);
+}
+button.menu-row-action:hover {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
 input[type="text"].slider-field-number {
   width: 68px;
   min-height: 28px;

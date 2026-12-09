@@ -1623,6 +1623,7 @@
   "This connection request has expired.": "Срок действия этого запроса на подключение истёк.",
   "This experimental connection uses Cloudflare's HTTPS relay. Traffic passes through Cloudflare; it is not end-to-end encrypted between your devices.": "Это экспериментальное подключение использует HTTPS-ретранслятор Cloudflare. Трафик проходит через Cloudflare; сквозное шифрование между вашими устройствами отсутствует.",
   "This invitation has expired. Create a new link on the host computer.": "Приглашение истекло. Создайте новую ссылку на основном компьютере.",
+  "This permanently deletes {name} from disk and frees {size}.": "Это безвозвратно удалит {name} с диска и освободит {size}.",
   "This report belongs to another folder. Scan the current folder before preparing a copy.": "Этот отчёт относится к другой папке. Проверьте текущую папку перед созданием копии.",
   "Timbre for formant shifting": "Тембр для формантного сдвига",
   "Time from sending a block until converted audio returns, including processing.": "Время от отправки блока до получения преобразованного аудио, включая обработку.",
