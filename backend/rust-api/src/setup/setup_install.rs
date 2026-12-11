@@ -575,7 +575,9 @@ async fn vcredist(engine: &NativeEngine, id: &str, token: &CancellationToken) ->
 }
 async fn msvc_tools(engine: &NativeEngine, id: &str, token: &CancellationToken) -> Result<()> {
     let pf86 = engine.runtime.env("ProgramFiles(x86)").map(PathBuf::from);
-    if gpu_runtime::find_msvc_in(pf86.as_deref()).is_some() {
+    let sdk = engine.runtime.env("WindowsSdkDir").map(PathBuf::from);
+    let find_msvc = || gpu_runtime::find_msvc_in(pf86.as_deref(), sdk.as_deref());
+    if find_msvc().is_some() {
         return Ok(());
     }
     engine.jobs.log(
@@ -610,7 +612,7 @@ async fn msvc_tools(engine: &NativeEngine, id: &str, token: &CancellationToken) 
         bail!("Stopped by user");
     }
     engine.runtime.toolchain.invalidate();
-    if gpu_runtime::find_msvc_in(pf86.as_deref()).is_some() {
+    if find_msvc().is_some() {
         return Ok(());
     }
     let installer = engine.runtime.data.join(".applio-setup/vs_buildtools.exe");
@@ -690,7 +692,7 @@ async fn msvc_tools(engine: &NativeEngine, id: &str, token: &CancellationToken) 
     if token.is_cancelled() {
         bail!("Stopped by user");
     }
-    if gpu_runtime::find_msvc_in(pf86.as_deref()).is_none() {
+    if find_msvc().is_none() {
         bail!("Install Desktop development with C++ for MIOpen runtime compilation");
     }
     Ok(())

@@ -310,7 +310,8 @@ pub(crate) async fn compute(
                 },
             ));
             let pf86 = runtime.env("ProgramFiles(x86)").map(PathBuf::from);
-            let msvc = crate::gpu_runtime::find_msvc_in(pf86.as_deref()).is_some();
+            let sdk = runtime.env("WindowsSdkDir").map(PathBuf::from);
+            let msvc = crate::gpu_runtime::find_msvc_in(pf86.as_deref(), sdk.as_deref()).is_some();
             checks.push(Check::new(
                 "msvc_tools",
                 "Visual Studio C++ Build Tools",

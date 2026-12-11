@@ -232,6 +232,7 @@ pub struct Msvc {
 pub(crate) struct ToolchainCache(Mutex<Option<ToolchainEntry>>);
 struct ToolchainEntry {
     root: Option<PathBuf>,
+    sdk_root: Option<PathBuf>,
     at: Instant,
     msvc: Option<Msvc>,
 }
@@ -239,29 +240,33 @@ impl ToolchainCache {
     pub(crate) fn invalidate(&self) {
         *self.0.lock().unwrap() = None;
     }
-    fn msvc(&self, root: Option<&Path>, discover: impl FnOnce() -> Option<Msvc>) -> Option<Msvc> {
+    fn msvc(&self, root: Option<&Path>, sdk_root: Option<&Path>) -> Option<Msvc> {
         let mut cache = self.0.lock().unwrap();
         if let Some(entry) = &*cache {
             let ttl = if entry.msvc.is_some() { 600 } else { 5 };
-            if entry.root.as_deref() == root && entry.at.elapsed() < Duration::from_secs(ttl) {
+            if entry.root.as_deref() == root
+                && entry.sdk_root.as_deref() == sdk_root
+                && entry.at.elapsed() < Duration::from_secs(ttl)
+            {
                 return entry.msvc.clone();
             }
         }
-        let msvc = discover();
+        let msvc = find_msvc_in(root, sdk_root);
         *cache = Some(ToolchainEntry {
             root: root.map(Path::to_path_buf),
+            sdk_root: sdk_root.map(Path::to_path_buf),
             at: Instant::now(),
             msvc: msvc.clone(),
         });
         msvc
     }
 }
-fn newest(directory: &Path) -> Option<PathBuf> {
+fn newest(directory: &Path, usable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut paths = std::fs::read_dir(directory)
         .ok()?
         .flatten()
         .map(|entry| entry.path())
-        .filter(|p| p.is_dir())
+        .filter(|p| usable(p))
         .collect::<Vec<_>>();
     paths.sort_by_cached_key(|p| {
         p.file_name()
@@ -273,18 +278,21 @@ fn newest(directory: &Path) -> Option<PathBuf> {
     });
     paths.pop()
 }
-pub fn msvc_at(installation: &Path, pf86: &Path) -> Option<Msvc> {
-    let tools = newest(&installation.join("VC/Tools/MSVC"))?;
+fn msvc_at(installation: &Path, sdk_roots: impl IntoIterator<Item = PathBuf>) -> Option<Msvc> {
+    let tools = newest(&installation.join("VC/Tools/MSVC"), Path::is_dir)?;
     let bin = tools.join("bin/Hostx64/x64");
-    if !bin.join("cl.exe").is_file() {
+    let msvc_include = tools.join("include");
+    if !bin.join("cl.exe").is_file() || !msvc_include.is_dir() {
         return None;
     }
-    let mut includes = vec![tools.join("include")];
-    let sdk = newest(&pf86.join("Windows Kits/10/Include"))?;
-    includes.extend(["ucrt", "shared", "um"].map(|sub| sdk.join(sub)));
-    if includes.iter().any(|path| !path.is_dir()) {
-        return None;
-    }
+    let headers = ["ucrt", "shared", "um"];
+    let sdk = sdk_roots.into_iter().find_map(|root| {
+        newest(&root.join("Include"), |version| {
+            headers.iter().all(|header| version.join(header).is_dir())
+        })
+    })?;
+    let mut includes = vec![msvc_include];
+    includes.extend(headers.map(|header| sdk.join(header)));
     Some(Msvc { bin, includes })
 }
 /// Merge into one child command. Never mutate the Rust process environment.
@@ -413,9 +421,8 @@ pub fn apply_to_command(
     inherited.extend(spec.env.clone());
     let hip = find_hip();
     let pf86 = runtime.env("ProgramFiles(x86)").map(PathBuf::from);
-    let msvc = runtime
-        .toolchain
-        .msvc(pf86.as_deref(), || find_msvc_in(pf86.as_deref()));
+    let sdk_root = runtime.env("WindowsSdkDir").map(PathBuf::from);
+    let msvc = runtime.toolchain.msvc(pf86.as_deref(), sdk_root.as_deref());
     spec.env = rocm_environment(&venv, &target, hip.as_deref(), msvc.as_ref(), &inherited)?;
     spec.env_remove.push("ZLUDA_COMGR_LOG_LEVEL".into());
     Ok(())
@@ -515,14 +522,40 @@ fn blocking_output(program: &Path, args: &[&str]) -> Option<String> {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
-pub fn find_msvc() -> Option<Msvc> {
-    find_msvc_in(
-        std::env::var_os("ProgramFiles(x86)")
-            .map(PathBuf::from)
-            .as_deref(),
-    )
+#[cfg(windows)]
+fn registered_sdk_root(view: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    };
+
+    let key = r"SOFTWARE\Microsoft\Windows Kits\Installed Roots"
+        .encode_utf16()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let value = "KitsRoot10".encode_utf16().chain([0]).collect::<Vec<_>>();
+    let mut buffer = vec![0u16; 32_768];
+    let mut bytes = std::mem::size_of_val(buffer.as_slice()) as u32;
+    // Both names are nul-terminated and the byte count matches the output buffer.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            view | RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if result != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&unit| unit == 0)?;
+    (end > 0).then(|| PathBuf::from(OsString::from_wide(&buffer[..end])))
 }
-pub fn find_msvc_in(pf86: Option<&Path>) -> Option<Msvc> {
+
+pub fn find_msvc_in(pf86: Option<&Path>, sdk_root: Option<&Path>) -> Option<Msvc> {
     if !cfg!(windows) {
         return None;
     }
@@ -545,7 +578,23 @@ pub fn find_msvc_in(pf86: Option<&Path>) -> Option<Msvc> {
             "installationPath",
         ],
     )?;
-    msvc_at(Path::new(&installation), &pf86)
+    #[cfg(windows)]
+    let registered = {
+        use windows_sys::Win32::System::Registry::{RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY};
+        [RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY]
+            .into_iter()
+            .filter_map(registered_sdk_root)
+    };
+    #[cfg(not(windows))]
+    let registered = std::iter::empty::<PathBuf>();
+
+    let roots = sdk_root
+        .filter(|path| path.is_absolute())
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(registered.filter(|path| path.is_absolute()))
+        .chain([pf86.join("Windows Kits/10")]);
+    msvc_at(Path::new(&installation), roots)
 }
 pub fn find_hip() -> Option<PathBuf> {
     for variable in ["HIP_PATH", "ROCM_PATH"] {
@@ -559,7 +608,7 @@ pub fn find_hip() -> Option<PathBuf> {
     let pf = std::env::var_os("ProgramFiles")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
-    newest(&pf.join("AMD/ROCm"))
+    newest(&pf.join("AMD/ROCm"), Path::is_dir)
 }
 
 #[cfg(test)]
@@ -575,19 +624,32 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(tools.join("include")).unwrap();
         std::fs::write(bin.join("cl.exe"), "").unwrap();
-        assert!(msvc_at(&installation, root.path()).is_none());
+        let default_sdk = root.path().join("Windows Kits/10");
+        let custom_sdk = root.path().join("Other Windows Kits/10");
+        let discover = || msvc_at(&installation, [custom_sdk.clone(), default_sdk.clone()]);
+        assert!(discover().is_none());
 
-        let sdk = root.path().join("Windows Kits/10/Include/10.0.26100.0");
+        let sdk = custom_sdk.join("Include/10.0.26100.0");
         for sub in ["ucrt", "shared"] {
             std::fs::create_dir_all(sdk.join(sub)).unwrap();
         }
-        assert!(msvc_at(&installation, root.path()).is_none());
+        assert!(discover().is_none());
+        let fallback = default_sdk.join("Include/10.0.22621.0");
+        for sub in ["ucrt", "shared", "um"] {
+            std::fs::create_dir_all(fallback.join(sub)).unwrap();
+        }
+        assert_eq!(discover().unwrap().includes[1], fallback.join("ucrt"));
+
         std::fs::create_dir_all(sdk.join("um")).unwrap();
-        let msvc = msvc_at(&installation, root.path()).unwrap();
+        std::fs::create_dir_all(custom_sdk.join("Include/10.0.28000.0/ucrt")).unwrap();
+        let msvc = discover().unwrap();
         assert_eq!(msvc.bin, bin);
-        assert_eq!(msvc.includes.len(), 4);
+        assert_eq!(
+            msvc.includes[1..],
+            ["ucrt", "shared", "um"].map(|sub| sdk.join(sub))
+        );
 
         std::fs::remove_file(bin.join("cl.exe")).unwrap();
-        assert!(msvc_at(&installation, root.path()).is_none());
+        assert!(discover().is_none());
     }
 }
