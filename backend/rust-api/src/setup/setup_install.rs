@@ -11,6 +11,7 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -43,7 +44,7 @@ pub(crate) fn platform() -> &'static str {
 fn command(
     engine: &NativeEngine,
     program: impl Into<PathBuf>,
-    args: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
+    args: impl IntoIterator<Item = impl Into<OsString>>,
 ) -> Result<CommandSpec> {
     let mut spec = engine.runtime.python_command(Vec::<String>::new())?;
     spec.program = program.into();
@@ -60,7 +61,7 @@ fn venv_python(root: &Path) -> PathBuf {
 fn uv_command(
     runtime: &crate::engine_runtime::EngineRuntime,
     program: &Path,
-    args: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
+    args: impl IntoIterator<Item = impl Into<OsString>>,
 ) -> Result<CommandSpec> {
     let mut spec = runtime.python_command(Vec::<String>::new())?;
     spec.program = program.into();
@@ -723,6 +724,58 @@ fn clear_legacy(engine: &NativeEngine, venv: &Path, id: &str) -> Result<()> {
     }
     Ok(())
 }
+
+fn clear_rocm_markers(venv: &Path) -> Result<()> {
+    for path in [
+        venv.join(".rocm-installed"),
+        venv.join("Lib/site-packages/torch/lib/.rocm-installed"),
+    ] {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn rocm_uv_command(
+    runtime: &crate::engine_runtime::EngineRuntime,
+    uv: &Path,
+    python: &str,
+    index: &str,
+    package: &str,
+) -> Result<CommandSpec> {
+    let mut spec = uv_command(
+        runtime,
+        uv,
+        [
+            "--no-config",
+            "pip",
+            "install",
+            "--python",
+            python,
+            "--default-index",
+            index,
+            package,
+            "torchaudio",
+        ],
+    )?;
+    // Extra indexes have priority over the default index and may carry CPU wheels.
+    spec.env_remove
+        .extend(["UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_CONFIG_FILE"].map(OsString::from));
+    Ok(spec)
+}
+
+const VERIFY_ROCM: &str = r#"
+import torch
+
+hip = getattr(torch.version, 'hip', None)
+if not hip:
+    raise RuntimeError('Expected HIP-enabled PyTorch (torch.version.hip is empty).')
+print(f'ROCm: torch {torch.__version__}, HIP {hip}, GPU available {torch.cuda.is_available()}')
+"#;
+
 async fn amd(
     engine: &NativeEngine,
     id: &str,
@@ -748,6 +801,7 @@ async fn amd(
         id,
         &format!("Configuring native AMD ROCm for {target} from {index}"),
     );
+    clear_rocm_markers(&venv)?;
     let packages = vec![
         "-m".into(),
         "pip".into(),
@@ -784,20 +838,7 @@ async fn amd(
         run(
             engine,
             id,
-            &uv_command(
-                &engine.runtime,
-                uv,
-                vec![
-                    "pip".into(),
-                    "install".into(),
-                    "--python".into(),
-                    python.cmd[0].clone(),
-                    "--index-url".into(),
-                    index.clone(),
-                    package.clone(),
-                    "torchaudio".into(),
-                ],
-            )?,
+            &rocm_uv_command(&engine.runtime, uv, &python.cmd[0], &index, &package)?,
             token,
             7200,
         )
@@ -831,6 +872,14 @@ async fn amd(
         )
         .await?;
     }
+    run(
+        engine,
+        id,
+        &python.command(&engine.runtime, ["-c", VERIFY_ROCM])?,
+        token,
+        180,
+    )
+    .await?;
     let marker =
         json!({"gfxTarget":target,"indexUrl":index,"installedAt":crate::jobs::timestamp()});
     crate::storage::atomic_json(&venv.join(".rocm-installed"), &marker)?;
@@ -838,15 +887,6 @@ async fn amd(
     if library.is_dir() {
         crate::storage::atomic_json(&library.join(".rocm-installed"), &marker)?;
     }
-    let verify="import torch; print(f'ROCm: torch {torch.__version__}, HIP {getattr(torch.version, \"hip\", None)}, GPU available {torch.cuda.is_available()}')";
-    run(
-        engine,
-        id,
-        &python.command(&engine.runtime, ["-c", verify])?,
-        token,
-        180,
-    )
-    .await?;
     Ok(())
 }
 pub(crate) async fn install(
@@ -1047,16 +1087,7 @@ pub(crate) async fn install(
             180,
         )
         .await?;
-        for marker in [
-            ".venv/.rocm-installed",
-            ".venv/Lib/site-packages/torch/lib/.rocm-installed",
-        ] {
-            match tokio::fs::remove_file(engine.runtime.data.join(marker)).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
+        clear_rocm_markers(&engine.runtime.data.join(".venv"))?;
         engine.runtime.toolchain.invalidate();
     }
     if installed.iter().any(|name| name == "swift-f0") {
@@ -1386,5 +1417,34 @@ mod tests {
             spec.env.get(OsStr::new("APPLIO_ROOT")),
             python.env.get(OsStr::new("APPLIO_ROOT"))
         );
+
+        let rocm = rocm_uv_command(
+            &runtime,
+            Path::new("uv"),
+            "python",
+            "https://example.com/rocm/",
+            "torch[device-gfx1201]",
+        )
+        .unwrap();
+        assert_eq!(
+            rocm.args,
+            [
+                "--no-config",
+                "pip",
+                "install",
+                "--python",
+                "python",
+                "--default-index",
+                "https://example.com/rocm/",
+                "torch[device-gfx1201]",
+                "torchaudio",
+            ]
+            .map(OsString::from)
+        );
+        for key in ["UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_CONFIG_FILE"] {
+            assert!(rocm.env_remove.contains(&key.into()));
+            assert!(!spec.env_remove.contains(&key.into()));
+        }
+        assert_eq!(rocm.env, spec.env);
     }
 }
