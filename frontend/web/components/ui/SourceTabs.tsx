@@ -40,12 +40,7 @@ export default function SourceTabs<T extends string = string>({
   };
 
   return (
-    <div
-      role="tablist"
-      aria-label={label}
-      className="segmented min-w-0 max-w-full [&>button]:gap-1.5 [&>button]:px-2!"
-      style={{ width: `min(100%, ${tabs.length * 10}rem)` }}
-    >
+    <div role="tablist" aria-label={label} className="segmented min-w-0 max-w-full">
       {tabs.map((item, index) => (
         <button
           key={item.id}

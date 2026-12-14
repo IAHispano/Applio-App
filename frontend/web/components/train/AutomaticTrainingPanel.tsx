@@ -65,7 +65,7 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
   return (
     <Card>
       <CardHeader
-        step={3}
+        step={2}
         icon={<Zap size={18} className="text-white" />}
         title={t("Automatic Training")}
         description={t("Preprocess, extract, train, and index.")}

@@ -1,10 +1,11 @@
 "use client";
 
-import { Check, ChevronDown, Mic2, Search, X } from "lucide-react";
+import { Check, ChevronDown, Mic2, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type MenuPosition, positionFloatingMenu } from "@/lib/floating-menu";
 import { useI18n } from "@/lib/i18n";
+import Button from "./Button";
 import { useDialogPortalTarget } from "./Dialog";
 
 export interface ModelDropdownProps {
@@ -311,11 +312,23 @@ export default function ModelDropdown({
                   tabIndex={-1}
                   aria-selected="false"
                   aria-disabled="true"
-                  className="p-4 text-center"
+                  className="p-4 text-center space-y-2.5"
                 >
                   <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
                     {search ? t("No models matching search query") : t("No models found in logs/")}
                   </p>
+                  {!search && (
+                    <div className="flex justify-center">
+                      <Button
+                        href="/models?tab=download"
+                        className="app-button-compact"
+                        icon={<Plus size={13} />}
+                        onClick={() => setOpen(false)}
+                      >
+                        {t("Add a voice")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 filteredModels.map((m, i) => {

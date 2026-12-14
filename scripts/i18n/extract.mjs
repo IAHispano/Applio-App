@@ -119,8 +119,8 @@ const POOL_FILES = [
   { file: "components/setup/FirstRunSetup.tsx", reason: "t(step.title/desc)", pick: ["title", "desc"] },
   {
     file: "app/settings/page.tsx",
-    reason: "t(opt.name/subtitle), t(o.label)",
-    pick: ["name", "subtitle", "label"],
+    reason: "t(opt.name/subtitle), t(o.label), t(section.label/description)",
+    pick: ["name", "subtitle", "label", "description"],
   },
 ];
 
@@ -450,6 +450,18 @@ const COVERED = [
     reason: "font presets pool + runtime font proper nouns fall back",
     verify: ["Theme default"],
   },
+  {
+    file: "app/settings/page.tsx",
+    expr: "section.label",
+    reason: "settings sections pool",
+    verify: ["Preferences"],
+  },
+  {
+    file: "app/settings/page.tsx",
+    expr: "section.description",
+    reason: "settings sections pool",
+    verify: ["Language, search filter, and Discord presence"],
+  },
   { file: "app/train/page.tsx", expr: "s", reason: "mapped arrays", verify: ["pre", "Skip", "Automatic"] },
   {
     file: "app/train/page.tsx",
@@ -481,15 +493,15 @@ const COVERED = [
     reason: "calibration setter values",
     verify: ["Warming up…"],
   },
-  { file: "components/layout/MobileNav.tsx", expr: "tab.label", reason: "nav pool", verify: ["Models"] },
-  { file: "components/layout/Sidebar.tsx", expr: "section.title", reason: "nav pool", verify: ["Voice"] },
+  { file: "components/layout/MobileNav.tsx", expr: "tab.label", reason: "nav pool", verify: ["Voices"] },
+  { file: "components/layout/Sidebar.tsx", expr: "section.title", reason: "nav pool", verify: ["Studio"] },
   {
     file: "components/layout/Sidebar.tsx",
     expr: "item.label",
     reason: "nav pool",
     verify: ["Convert Audio"],
   },
-  { file: "components/layout/Sidebar.tsx", expr: "item.badge", reason: "nav pool", verify: ["Models"] },
+  { file: "components/layout/Sidebar.tsx", expr: "item.badge", reason: "nav pool", verify: ["Voices"] },
   {
     file: "components/setup/FirstRunSetup.tsx",
     expr: "step.title",

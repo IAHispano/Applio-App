@@ -4,14 +4,12 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import Link from "@/components/layout/IntentLink";
-import { BottomNav } from "@/components/layout/MobileNav";
-import { SETUP_OPTIONAL_ROUTES } from "@/components/layout/nav";
+import { LAST_WORKSPACE_KEY, MENU, SETUP_OPTIONAL_ROUTES, WORKSPACE_ROUTES } from "@/components/layout/nav";
 import PageTransition from "@/components/layout/PageTransition";
 import PersistentWorkspace from "@/components/layout/PersistentWorkspace";
-import Sidebar from "@/components/layout/Sidebar";
+import TopToolbar from "@/components/layout/TopToolbar";
 import RealtimeGpuBanner from "@/components/RealtimeGpuBanner";
 import RemoteBridgeBanner from "@/components/RemoteBridgeBanner";
-import SupportLink from "@/components/SupportLink";
 import SetupBarrier from "@/components/setup/SetupBarrier";
 import { REMOTE_HOST_ROUTES, useRemoteBridge } from "@/lib/bridge-mode";
 import { useI18n } from "@/lib/i18n";
@@ -100,7 +98,46 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       if (href.startsWith("/") && !href.startsWith("//")) router.push(normalizeJobHref(href));
     });
   }, [router]);
+  useEffect(() => {
+    if (!WORKSPACE_ROUTES.has(pathname)) return;
+    if (remote && REMOTE_HOST_ROUTES.has(pathname)) return;
+    try {
+      window.localStorage.setItem(LAST_WORKSPACE_KEY, pathname);
+    } catch {
+      /* ignore unavailable storage */
+    }
+  }, [pathname, remote]);
+
   const { isReady, loading } = useSetup();
+
+  // Keyboard easter egg: Left/Right arrows cycle infinitely through main screens
+  // without repeating when held down, and without interfering with inputs/sliders/tabs.
+  useEffect(() => {
+    if (!isReady && !remote) return;
+    const routes = MENU.map((item) => item.to).filter((route) => !remote || !REMOTE_HOST_ROUTES.has(route));
+    if (routes.length < 2) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'input, textarea, select, [contenteditable="true"], [role="slider"], [role="tablist"], [role="radiogroup"], [role="listbox"], [role="combobox"], [role="menu"], audio, video',
+        )
+      ) {
+        return;
+      }
+      const index = routes.indexOf(pathname);
+      if (index === -1) return;
+      event.preventDefault();
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const nextRoute = routes[(index + delta + routes.length) % routes.length];
+      router.push(nextRoute);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isReady, pathname, remote, router]);
 
   const isGuardedRoute = !SETUP_OPTIONAL_ROUTES.has(pathname) && !pathname.startsWith("/jobs/");
   const showBarrier = !isReady && !loading && isGuardedRoute;
@@ -109,14 +146,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const hidePage = pathname === "/realtime" && isReady && !remote;
   const fullWidthWorkspace = pathname === "/tensorboard" && !hostOnly && !showBarrier;
   const showNavigation = pathname !== "/setup" && (remote || pathname !== "/" || isReady);
-  const workspaceBottomPadding = showNavigation
-    ? "pb-[calc(7rem+env(safe-area-inset-bottom))]"
-    : "pb-[calc(1rem+env(safe-area-inset-bottom))]";
+  const workspaceBottomPadding = "pb-[calc(1.25rem+env(safe-area-inset-bottom))]";
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden relative">
-      {showNavigation && <Sidebar />}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+        {showNavigation && <TopToolbar />}
         <RemoteBridgeBanner />
         {pathname !== "/realtime" && <RealtimeGpuBanner />}
         <main
@@ -124,10 +159,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           ref={mainRef}
           tabIndex={-1}
           data-full-width={fullWidthWorkspace ? "true" : undefined}
-          className={`flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-clip [--workspace-gutter:0.75rem] sm:[--workspace-gutter:1.25rem] lg:[--workspace-gutter:1.5rem] 2xl:[--workspace-gutter:2rem] outline-none flex flex-col ${
+          className={`flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-clip [--workspace-gutter:0.875rem] sm:[--workspace-gutter:1.25rem] lg:[--workspace-gutter:1.75rem] 2xl:[--workspace-gutter:2.25rem] outline-none flex flex-col ${
             fullWidthWorkspace
-              ? `px-0 pt-0 lg:px-[var(--sidebar-gap)] lg:py-4 ${workspaceBottomPadding} lg:pb-4`
-              : `px-[var(--workspace-gutter)] pt-4 ${workspaceBottomPadding} ${showNavigation ? "lg:pb-4" : ""}`
+              ? `px-0 pt-0 lg:px-5 lg:py-4 ${workspaceBottomPadding} lg:pb-4`
+              : `px-[var(--workspace-gutter)] pt-5 ${workspaceBottomPadding} ${showNavigation ? "lg:pb-6" : ""}`
           }`}
         >
           <div
@@ -161,15 +196,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <RealtimeWorkspace active={pathname === "/realtime"} />
             </PersistentWorkspace>
           )}
-          {!fullWidthWorkspace && (
-            <footer className="mt-auto pt-6 pb-1 flex items-center justify-center gap-3 text-[11px] text-[var(--muted)]">
-              <span>Applio</span>
-              <span aria-hidden="true">·</span>
-              <SupportLink />
-            </footer>
-          )}
         </main>
-        {showNavigation && <BottomNav />}
       </div>
     </div>
   );

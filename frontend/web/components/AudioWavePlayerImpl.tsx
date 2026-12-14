@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Music, Trash2, Upload } from "lucide-react";
+import { AlertCircle, Download, ExternalLink, Loader2, Music, Trash2, Upload } from "lucide-react";
 import { memo, useMemo } from "react";
 import Button from "@/components/ui/Button";
 import SegmentedControl from "@/components/ui/SegmentedControl";
@@ -119,7 +119,7 @@ function AudioWavePlayerInner({
             }
             tabIndex={scrubberReady ? 0 : undefined}
             onKeyDown={player.handleScrubberKeyDown}
-            className={`audio-scrubber w-full rounded-lg ${compact ? "min-h-[44px]" : "min-h-16"} ${scrubberReady ? "cursor-pointer" : ""}`}
+            className={`audio-scrubber w-full rounded-lg ${error ? "hidden" : compact ? "min-h-[44px]" : "min-h-16"} ${scrubberReady ? "cursor-pointer" : ""}`}
           />
 
           {/* Loading Spinner / Skeleton */}
@@ -130,13 +130,44 @@ function AudioWavePlayerInner({
             </div>
           )}
 
-          {/* Error Fallback */}
+          {/* Error Fallback — separate file availability from browser audio decoding */}
           {error && (
             <div
               role="alert"
-              className="absolute inset-0 flex items-center justify-center bg-[var(--panel)] text-[var(--danger-text)] text-xs px-3 text-center"
+              className="flex flex-col items-center justify-center gap-2 py-3 px-4 text-center"
             >
-              <span>{t(error)}</span>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--heading)]">
+                <AlertCircle size={14} className="text-[var(--warn)] shrink-0" aria-hidden="true" />
+                <span>{t("Browser preview unavailable")}</span>
+              </div>
+              <p className="text-[11px] text-[var(--muted)] m-0 max-w-md leading-snug">
+                {t(error)} ·{" "}
+                {t(
+                  "The audio file is saved — download it to play in your system player or inspect it in Audio Tools.",
+                )}
+              </p>
+              <div className="flex items-center gap-2 flex-wrap justify-center pt-0.5">
+                {player.downloadSrc && (
+                  <Button
+                    href={player.downloadSrc}
+                    download={filename || displayName}
+                    className="app-button-compact"
+                    icon={<Download size={13} />}
+                  >
+                    {t("Download audio")}
+                  </Button>
+                )}
+                {showAnalyzerLink && (
+                  <Button
+                    href="/extra"
+                    variant="ghost"
+                    className="app-button-compact"
+                    icon={<ExternalLink size={13} />}
+                  >
+                    {t("Inspect in Audio Tools")}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </div>

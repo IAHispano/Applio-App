@@ -1,16 +1,19 @@
 "use client";
+
 import { Layers, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { JobPanelContent } from "@/components/JobPanel";
 import { Alert, Badge, Button, Card, CardHeader, Disclosure, FileInput } from "@/components/ui";
 import ModelDropdown from "@/components/ui/ModelDropdown";
 import SettingHelp from "@/components/ui/SettingHelp";
-import SliderField from "@/components/ui/SliderField";
 import { errMsg, fetchModels, fileBasename, postForm } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { SETTING_HELP } from "@/lib/setting-help";
 import { usePersistentJob } from "@/lib/useJob";
 import { useWorkspaceState } from "@/lib/workspace-state";
+
+const PRESET_RATIOS = [0.25, 0.5, 0.75] as const;
+
 export default function BlenderPanel() {
   const { t } = useI18n();
   const [models, setModels] = useWorkspaceState<string[]>("BlenderPanel:models:models", []);
@@ -23,6 +26,7 @@ export default function BlenderPanel() {
   const { jobId, setJobId, activity } = usePersistentJob("blender");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     fetchModels()
       .then((m) => {
@@ -33,6 +37,7 @@ export default function BlenderPanel() {
       })
       .catch(() => {});
   }, [setP2, setP1, setModels]);
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -69,6 +74,11 @@ export default function BlenderPanel() {
     }
   }
 
+  const pct1 = Math.round(ratio * 100);
+  const pct2 = 100 - pct1;
+  const label1 = (f1?.name || fileBasename(p1)).replace(/\.(pth|onnx)$/i, "") || t("Model 1");
+  const label2 = (f2?.name || fileBasename(p2)).replace(/\.(pth|onnx)$/i, "") || t("Model 2");
+
   return (
     <form onSubmit={onSubmit} className="page-stack">
       {error && (
@@ -76,21 +86,19 @@ export default function BlenderPanel() {
           {error}
         </Alert>
       )}
+
+      {/* Two side-by-side source models */}
       <div className="grid grid-cols-1 lg:grid-cols-2 card-grid">
         {[
-          { number: 1, path: p1, file: f1, setPath: setP1, setFile: setF1 },
-          { number: 2, path: p2, file: f2, setPath: setP2, setFile: setF2 },
+          { number: 1, path: p1, file: f1, setPath: setP1, setFile: setF1, pct: pct1 },
+          { number: 2, path: p2, file: f2, setPath: setP2, setFile: setF2, pct: pct2 },
         ].map((source) => (
           <Card key={source.number} className="space-y-4">
             <CardHeader
               icon={<Layers size={18} />}
               title={t(source.number === 1 ? "Model 1" : "Model 2")}
               description={t(SETTING_HELP.blendModel)}
-              action={
-                <Badge variant="neutral">
-                  {source.number === 1 ? Math.round(ratio * 100) : 100 - Math.round(ratio * 100)}%
-                </Badge>
-              }
+              action={<Badge variant="neutral">{source.pct}%</Badge>}
             />
             <label className="sr-only" htmlFor={`blend-model-${source.number}`}>
               {t(source.number === 1 ? "Model 1" : "Model 2")}
@@ -124,18 +132,19 @@ export default function BlenderPanel() {
                 onFileSelect={source.setFile}
               />
               {source.file && (
-                <Button variant="ghost" onClick={() => source.setFile(null)}>
+                <Button variant="ghost" className="app-button-compact" onClick={() => source.setFile(null)}>
                   {t("Clear file selection")}
                 </Button>
               )}
             </div>
             <Disclosure title={t("Advanced Settings")}>
-              <div className="space-y-2 pt-3">
+              <div className="space-y-2 pt-2">
                 <label htmlFor={`blend-path-${source.number}`}>
                   {t(source.number === 1 ? "Path to first model" : "Path to second model")}
                 </label>
                 <input
                   id={`blend-path-${source.number}`}
+                  type="text"
                   value={source.path}
                   placeholder={`logs/model${source.number}.pth`}
                   onChange={(event) => {
@@ -148,22 +157,124 @@ export default function BlenderPanel() {
           </Card>
         ))}
       </div>
+
+      {/* Prominent direct drag-between-models Blend Crossfader */}
       <Card className="space-y-5">
         <CardHeader
           icon={<Sparkles size={18} />}
           title={t("Model Fusion & Blending")}
-          description={t("Merge and interpolate weights between two compatible voice model checkpoints.")}
+          description={t("Choose how much of Model 1 to keep. The rest comes from Model 2.")}
           action={
-            <Button variant="ghost" icon={<RefreshCw size={13} />} onClick={() => setRatio(0.5)}>
-              {t("Reset defaults")}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              {PRESET_RATIOS.map((preset) => {
+                const active = Math.abs(ratio - preset) < 0.005;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRatio(preset)}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-mono tabular-nums border transition-colors ${
+                      active
+                        ? "border-[var(--focus-border)] bg-[var(--accent-soft)] text-[var(--heading)]"
+                        : "border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--heading)] hover:bg-[var(--surface)]"
+                    }`}
+                  >
+                    {Math.round(preset * 100)}/{Math.round((1 - preset) * 100)}
+                  </button>
+                );
+              })}
+              <Button
+                variant="ghost"
+                className="app-button-compact"
+                icon={<RefreshCw size={13} />}
+                onClick={() => setRatio(0.5)}
+              >
+                {t("Reset defaults")}
+              </Button>
+            </div>
           }
         />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="space-y-2">
+
+        {/* Visual Crossfader Rail spanning directly between Model 1 and Model 2 */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-4 sm:p-5 space-y-4">
+          <div className="flex items-end justify-between gap-4">
+            <div className="min-w-0">
+              <span className="text-[11px] uppercase tracking-wider text-[var(--muted)] block">
+                {t("Model 1")}
+              </span>
+              <div className="flex items-baseline gap-2 min-w-0 mt-0.5">
+                <span className="text-2xl font-mono font-semibold tabular-nums text-[var(--heading)]">
+                  {pct1}%
+                </span>
+                <span className="text-xs text-[var(--muted)] truncate" title={label1}>
+                  {label1}
+                </span>
+              </div>
+            </div>
+
+            <div className="min-w-0 text-right">
+              <span className="text-[11px] uppercase tracking-wider text-[var(--muted)] block">
+                {t("Model 2")}
+              </span>
+              <div className="flex items-baseline justify-end gap-2 min-w-0 mt-0.5">
+                <span className="text-xs text-[var(--muted)] truncate" title={label2}>
+                  {label2}
+                </span>
+                <span className="text-2xl font-mono font-semibold tabular-nums text-[var(--heading)]">
+                  {pct2}%
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive crossfader track */}
+          <div className="relative h-9 flex items-center select-none">
+            <div
+              aria-hidden="true"
+              className="w-full h-3 rounded-full overflow-hidden flex border border-[var(--border)] bg-[var(--surface)]"
+            >
+              <div
+                className="h-full bg-[var(--accent)] transition-[width] duration-75"
+                style={{ width: `${pct1}%` }}
+              />
+              <div className="h-full flex-1 bg-white/15" />
+            </div>
+            {/* Center detent tick */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 h-5 w-px bg-white/25"
+            />
+            {/* Thumb positioned directly on the split */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-5 rounded-full bg-[var(--heading)] border-2 border-[var(--bg)] shadow-md transition-[left] duration-75"
+              style={{ left: `${pct1}%` }}
+            />
+            <label htmlFor="blend-ratio" className="sr-only">
+              {t("Blend Ratio")}
+            </label>
+            <input
+              id="blend-ratio"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={pct1}
+              aria-label={t("Blend Ratio")}
+              aria-valuetext={`${label1} ${pct1}%, ${label2} ${pct2}%`}
+              onChange={(event) => setRatio(Number(event.target.value) / 100)}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize m-0"
+            />
+          </div>
+        </div>
+
+        {/* Output Name & Fuse CTA in one clean bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end pt-1">
+          <div className="space-y-1.5 min-w-0">
             <label htmlFor="blend-model-name">{t("Model Name")}</label>
             <input
               id="blend-model-name"
+              type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder={t("my-fusion")}
@@ -171,48 +282,17 @@ export default function BlenderPanel() {
             />
             <SettingHelp text={t(SETTING_HELP.modelName)} controlId="blend-model-name" />
           </div>
-          <div className="space-y-3">
-            <SliderField
-              id="blend-ratio"
-              label={t("Blend Ratio")}
-              value={Math.round(ratio * 100)}
-              min={0}
-              max={100}
-              step={1}
-              unit="%"
-              onChange={(percent) => setRatio(percent / 100)}
-              description={t("Choose how much of Model 1 to keep. The rest comes from Model 2.")}
-            />
-            <div className="flex justify-between gap-4 text-xs text-[var(--muted)]">
-              <span className="truncate">
-                {t("Model 1")}: {Math.round(ratio * 100)}% · {fileBasename(f1?.name || p1) || "—"}
-              </span>
-              <span className="truncate text-right">
-                {t("Model 2")}: {100 - Math.round(ratio * 100)}% · {fileBasename(f2?.name || p2) || "—"}
-              </span>
-            </div>
-            <div className="flex h-2 overflow-hidden rounded-full bg-[var(--input-bg)]" aria-hidden="true">
-              <div className="bg-[var(--accent)] transition-[width]" style={{ width: `${ratio * 100}%` }} />
-              <div className="flex-1 bg-[var(--muted)] opacity-50" />
-            </div>
-          </div>
-        </div>
-      </Card>
-      <Card>
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-          <p className="field-help flex items-center gap-2">
-            <Sparkles size={16} />
-            {t("Interpolate weights between two checkpoint files.")}
-          </p>
           <Button
             type="submit"
             loading={busy}
             disabled={!name.trim() || (!p1 && !f1) || (!p2 && !f2)}
             icon={<Layers size={16} />}
+            className="sm:mb-5"
           >
             {busy ? t("Blending…") : t("Fuse Models")}
           </Button>
         </div>
+
         <JobPanelContent jobId={jobId} activity={activity} embedded />
       </Card>
     </form>

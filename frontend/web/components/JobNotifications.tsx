@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { refreshObservedModels } from "@/lib/api";
 import { hasRemoteBridgeSessionHint, useRemoteBridge } from "@/lib/bridge-mode";
 import { useI18n } from "@/lib/i18n";
+import { setJobActivitySnapshot, upsertJobActivity } from "@/lib/job-activity-store";
 import { type JobActivity, JobNotificationTracker } from "@/lib/job-notifications";
 import { jobHref, normalizeJobHref } from "@/lib/job-url";
 import { SUPPORT_URL, supportReminderDue } from "@/lib/support";
@@ -51,12 +52,16 @@ export default function JobNotifications() {
           : terminal
             ? t("Completed successfully.")
             : t("Started. You can keep using Applio.");
-      toast(body, job.stopped ? "info" : job.status === "error" ? "error" : terminal ? "success" : "info", {
-        id: `job-${job.id}`,
-        title,
-        duration: terminal ? 8000 : 3500,
-        action: { label: t("View job"), href },
-      });
+      // Active and queued progress lives persistently in the global top toolbar.
+      // Reserve transient toast banners for completed, stopped, or failed work.
+      if (terminal) {
+        toast(body, job.stopped ? "info" : job.status === "error" ? "error" : "success", {
+          id: `job-${job.id}`,
+          title,
+          duration: job.status === "error" ? 10000 : 6000,
+          action: { label: t("View job"), href },
+        });
+      }
       if (terminal) {
         try {
           if (bridge?.showJobNotification)
@@ -92,7 +97,12 @@ export default function JobNotifications() {
       }
     };
     const snapshot = (jobs: JobActivity[]) => {
+      setJobActivitySnapshot(jobs);
       for (const event of tracker.snapshot(jobs)) announce(event);
+    };
+    const updateSingle = (job: JobActivity) => {
+      upsertJobActivity(job);
+      for (const update of tracker.update(job)) announce(update);
     };
     const poll = async () => {
       try {
@@ -119,7 +129,7 @@ export default function JobNotifications() {
         try {
           const data = JSON.parse(event.data) as { jobs?: JobActivity[]; job?: JobActivity };
           if (data.jobs) snapshot(data.jobs);
-          else if (data.job) for (const update of tracker.update(data.job)) announce(update);
+          else if (data.job) updateSingle(data.job);
         } catch {
           /* ignore malformed stream messages */
         }

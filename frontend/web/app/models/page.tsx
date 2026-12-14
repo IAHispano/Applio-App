@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ChevronDown,
   Database,
   Download,
   FileCheck,
@@ -9,6 +10,7 @@ import {
   Folder,
   Info,
   Layers,
+  Plus,
   RefreshCw,
   Search,
   Sparkles,
@@ -26,11 +28,13 @@ import {
   Card,
   CardHeader,
   CustomSelect,
+  Disclosure,
   EmptyState,
   IconButton,
   Modal,
   SegmentedControl,
 } from "@/components/ui";
+import ModelDropdown from "@/components/ui/ModelDropdown";
 import SettingHelp from "@/components/ui/SettingHelp";
 import { apiGet, apiSend, errMsg } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -153,6 +157,16 @@ export default function ModelsPage() {
     "page:models:checkpointSelection",
     {},
   );
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+
+  function toggleExpandedGroup(key: string) {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   // Inspect modal state
   const [inspectModal, setInspectModal] = useState<ModelItem | null>(null);
@@ -208,7 +222,14 @@ export default function ModelsPage() {
   }, [setExpIndexes, setExpModels, setExpModel, setExpIndex]);
 
   useEffect(() => {
-    if (section === "library") {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab && ["library", "download", "blend", "inspect", "export"].includes(tab)) {
+      setSection(tab as "library" | "download" | "blend" | "inspect" | "export");
+    }
+  }, [setSection]);
+
+  useEffect(() => {
+    if (section === "library" || section === "inspect") {
       loadLibrary();
     }
     if (section === "export") {
@@ -303,8 +324,9 @@ export default function ModelsPage() {
     router.push(url);
   }
 
-  async function inspectCustom() {
-    if (!customPth.trim()) {
+  async function inspectCustom(targetPath?: string) {
+    const pathToInspect = (targetPath ?? customPth).trim();
+    if (!pathToInspect) {
       setCustomError(t("Please enter or select a .pth model path."));
       return;
     }
@@ -313,7 +335,7 @@ export default function ModelsPage() {
     setCustomMeta(null);
     try {
       const res = await apiSend<{ ok: boolean; metadata: ModelMetadata }>("/api/models/inspect", "POST", {
-        pthPath: customPth.trim(),
+        pthPath: pathToInspect,
       });
       setCustomMeta(res.metadata);
     } catch (e) {
@@ -389,12 +411,16 @@ export default function ModelsPage() {
   return (
     <div className="w-full max-w-[1920px] mx-auto page-stack">
       <PageHeader
-        title={t("Voice Models")}
+        title={t("Voices")}
         description={t(
           "Manage your voice model collection, inspect checkpoint metadata, and blend or download weights.",
         )}
-      />
-      <div className="flex min-w-0 [--segment-width:13.5rem] [--segment-column:12.5rem]">
+      >
+        <Button onClick={() => setSection("download")} icon={<Plus size={15} />}>
+          {t("Add a voice")}
+        </Button>
+      </PageHeader>
+      <div className="flex min-w-0">
         <SegmentedControl
           value={section}
           onChange={setSection}
@@ -402,7 +428,7 @@ export default function ModelsPage() {
           tabPanels
           options={[
             { value: "library", label: t("Model Library"), icon: Database },
-            { value: "download", label: t("Download Models"), icon: Download },
+            { value: "download", label: t("Add a voice"), icon: Download },
             { value: "blend", label: t("Voice Blender"), icon: Layers },
             { value: "inspect", label: t("Inspect Model"), icon: Info },
             { value: "export", label: t("Export"), icon: FileDown },
@@ -463,9 +489,6 @@ export default function ModelsPage() {
                 </label>
               </div>
               <div className="flex min-w-0 items-center justify-end gap-2">
-                <Button onClick={() => setSection("download")} icon={<Download />}>
-                  {t("Get Models")}
-                </Button>
                 <IconButton
                   label={t("Refresh models and indexes")}
                   onClick={() => void loadLibrary(true)}
@@ -545,24 +568,25 @@ export default function ModelsPage() {
               />
             </Card>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[1800px]:grid-cols-5 card-grid items-stretch">
-              {visibleGroups.map((group, groupIndex) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 card-grid items-start">
+              {visibleGroups.map((group) => {
                 const current = activeCheckpoint(group);
                 const selectedInGroup = group.models.filter((m) => selected.has(m.id)).length;
                 const isSelected = selectedInGroup === group.models.length;
-                const selectId = `checkpoint-select-${offset + groupIndex}`;
+                const isExpanded = expandedGroups.has(group.key);
+                const hasMultiple = group.models.length > 1;
                 return (
                   // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: card click toggles selection; the checkbox inside is the keyboard control
                   <div
                     key={group.key}
                     onClick={() => toggleGroup(group)}
-                    className={`card m-0 min-w-0 h-full transition-colors flex flex-col gap-4 cursor-pointer ${
+                    className={`card m-0 min-w-0 transition-colors flex flex-col gap-3.5 cursor-pointer ${
                       isSelected ? "!border-[var(--focus-border)]" : "hover:!border-[var(--focus-border)]"
                     }`}
                   >
                     <div>
                       {/* Header: Select, Title & Folder */}
-                      <div className="flex min-w-0 items-center gap-2 mb-3">
+                      <div className="flex min-w-0 items-center gap-2 mb-2.5">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -575,101 +599,164 @@ export default function ModelsPage() {
                           className="m-0 shrink-0 cursor-pointer"
                         />
                         <h3
-                          className="font-semibold text-white text-base truncate m-0 flex-1 min-w-0"
+                          className="font-semibold text-[var(--heading)] text-base truncate m-0 flex-1 min-w-0"
                           title={group.title}
                         >
                           {group.title}
                         </h3>
-                        <span className="text-xs px-2 py-0.5 rounded bg-white/10 text-neutral-300 flex items-center gap-1 shrink-0 min-w-0 max-w-[42%]">
-                          <Folder size={12} className="shrink-0" />
+                        <span className="text-[11px] px-2 py-0.5 rounded-md bg-[var(--input-bg)] border border-[var(--border)] text-[var(--muted)] flex items-center gap-1 shrink-0 min-w-0 max-w-[42%]">
+                          <Folder size={11} className="shrink-0" />
                           <span className="truncate">{group.folder}</span>
                         </span>
                       </div>
 
-                      {/* Checkpoint picker for folders with multiple training saves */}
-                      {group.models.length > 1 && (
-                        // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: bubbling guard only, no interaction
-                        <div className="mb-3" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <label htmlFor={selectId} className="text-xs font-medium text-neutral-400">
-                              {t("Checkpoint")}
-                            </label>
-                            <span className="text-[11px] text-neutral-500 tabular-nums">
-                              {t("{count} checkpoints", { count: group.models.length })} ·{" "}
-                              {formatBytes(group.totalSize)}
-                            </span>
-                          </div>
-                          <CustomSelect
-                            id={selectId}
-                            value={current.id}
-                            onChange={(e) => chooseCheckpoint(group, e.target.value)}
-                            className="w-full"
-                          >
-                            {group.models.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {checkpointLabel(m, t)}
-                              </option>
-                            ))}
-                          </CustomSelect>
-                        </div>
-                      )}
-
-                      {/* Stats & Index status */}
-                      <div className="grid gap-1.5 text-xs text-[var(--muted)] mt-3">
-                        <div className="flex justify-between">
-                          <span>{t("Weights (.pth):")}</span>
-                          <span className="text-neutral-200 tabular-nums">
-                            {formatBytes(current.pthSize)}
+                      {/* Compact stats row */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+                        <span className="font-mono text-[11px] text-[var(--text)] tabular-nums">
+                          {formatBytes(current.pthSize)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        {current.indexPath ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text)]">
+                            <FileCheck size={12} className="text-[var(--ok)]" />
+                            <span>{t("Index paired")}</span>
                           </span>
-                        </div>
-                        <div className="flex justify-between items-center">
-                          <span>{t("Feature Index:")}</span>
-                          {current.indexPath ? (
-                            <span className="text-neutral-200 flex items-center gap-1">
-                              <FileCheck size={12} />
-                              <span>{formatBytes(current.indexSize || 0)}</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                            <FileX size={12} />
+                            <span>{t("None")}</span>
+                          </span>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[11px] tabular-nums">
+                          {new Date(group.modifiedAt).toLocaleDateString()}
+                        </span>
+                      </div>
+
+                      {/* Expandable version list for multi-checkpoint voices */}
+                      {hasMultiple && (
+                        // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: bubbling guard only
+                        <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandedGroup(group.key)}
+                            aria-expanded={isExpanded}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-xs text-[var(--text)] hover:border-[var(--focus-border)] transition-colors"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className="font-medium truncate">{checkpointLabel(current, t)}</span>
+                              <span className="text-[11px] text-[var(--muted)] tabular-nums shrink-0">
+                                ({t("{count} checkpoints", { count: group.models.length })})
+                              </span>
                             </span>
-                          ) : (
-                            <span className="text-neutral-500 flex items-center gap-1">
-                              <FileX size={12} />
-                              <span>{t("None")}</span>
-                            </span>
+                            <ChevronDown
+                              size={14}
+                              aria-hidden="true"
+                              className={`text-[var(--muted)] shrink-0 transition-transform duration-150 ${isExpanded ? "rotate-180" : ""}`}
+                            />
+                          </button>
+
+                          {isExpanded && (
+                            <ul className="mt-2 list-none p-1 m-0 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] max-h-52 overflow-y-auto scrollbar-thin divide-y divide-[var(--border)]">
+                              {group.models.map((m) => {
+                                const isActiveVersion = m.id === current.id;
+                                return (
+                                  <li
+                                    key={m.id}
+                                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs ${
+                                      isActiveVersion
+                                        ? "bg-[var(--accent-soft)]"
+                                        : "hover:bg-[var(--surface)]"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => chooseCheckpoint(group, m.id)}
+                                      className="flex-1 min-w-0 text-left bg-transparent border-0 p-0 flex items-center gap-2 justify-start"
+                                    >
+                                      <span
+                                        className={`size-1.5 rounded-full shrink-0 ${
+                                          isActiveVersion ? "bg-[var(--accent)]" : "bg-[var(--muted)]/40"
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="truncate font-medium text-[var(--heading)]">
+                                        {checkpointLabel(m, t)}
+                                      </span>
+                                      <span className="text-[11px] text-[var(--muted)] tabular-nums shrink-0 ml-auto">
+                                        {formatBytes(m.pthSize)}
+                                      </span>
+                                    </button>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => openInInference(m)}
+                                        title={t("Use")}
+                                        aria-label={`${t("Use")} ${m.name}`}
+                                        className="inline-flex items-center justify-center size-7 p-0 rounded-md border border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--heading)] hover:bg-[var(--surface)]"
+                                      >
+                                        <Sparkles size={12} aria-hidden="true" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void downloadExport(m.pthPath)}
+                                        title={t("Export")}
+                                        aria-label={`${t("Export")} ${m.name}`}
+                                        className="inline-flex items-center justify-center size-7 p-0 rounded-md border border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--heading)] hover:bg-[var(--surface)]"
+                                      >
+                                        <FileDown size={12} aria-hidden="true" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDeleteTargets([m])}
+                                        title={t("Delete")}
+                                        aria-label={`${t("Delete checkpoint")} ${m.name}`}
+                                        className="inline-flex items-center justify-center size-7 p-0 rounded-md border border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--err)] hover:bg-[var(--danger-bg)]"
+                                      >
+                                        <Trash2 size={12} aria-hidden="true" />
+                                      </button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
                           )}
                         </div>
-                        <div className="flex justify-between text-neutral-500">
-                          <span>{t("Modified:")}</span>
-                          <span>{new Date(group.modifiedAt).toLocaleDateString()}</span>
-                        </div>
-                      </div>
+                      )}
                     </div>
 
                     {/* Actions Footer (clicks here don't toggle selection) */}
                     {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: bubbling guard only, no interaction */}
                     <div
-                      className="model-card-actions mt-auto border-t border-[var(--border)]"
+                      className="mt-auto pt-3 border-t border-[var(--border)] flex items-center justify-between gap-2 flex-wrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="action-row [--action-column:5.5rem]">
-                        <Button onClick={() => openInInference(current)} icon={<Sparkles size={13} />}>
-                          {t("Use")}
-                        </Button>
+                      <Button
+                        onClick={() => openInInference(current)}
+                        className="app-button-compact"
+                        icon={<Sparkles size={13} />}
+                      >
+                        {t("Use")}
+                      </Button>
 
-                        <Button
-                          variant="ghost"
+                      <div className="flex items-center gap-1">
+                        <IconButton
+                          icon={<FileDown size={14} aria-hidden="true" />}
+                          label={`${t("Export")} ${current.name}`}
+                          onClick={() => void downloadExport(current.pthPath)}
+                        />
+                        <IconButton
+                          icon={<Info size={14} aria-hidden="true" />}
+                          label={`${t("Inspect model metadata for")} ${current.name}`}
                           onClick={() => openInspect(current)}
-                          title={t("View checkpoint metadata")}
-                          aria-label={`${t("Inspect model metadata for")} ${current.name}`}
-                          icon={<Info size={13} aria-hidden="true" />}
-                        >
-                          {t("Inspect")}
-                        </Button>
+                        />
+                        <IconButton
+                          variant="danger"
+                          icon={<Trash2 size={14} aria-hidden="true" />}
+                          label={`${t("Delete checkpoint")} ${current.name}`}
+                          onClick={() => setDeleteTargets([current])}
+                        />
                       </div>
-                      <IconButton
-                        variant="danger"
-                        icon={<Trash2 size={13} aria-hidden="true" />}
-                        label={`${t("Delete checkpoint")} ${current.name}`}
-                        onClick={() => setDeleteTargets([current])}
-                      />
                     </div>
                   </div>
                 );
@@ -693,36 +780,53 @@ export default function ModelsPage() {
         </div>
       )}
 
-      {/* 4. INSPECT CUSTOM PATH */}
+      {/* 4. INSPECT MODEL */}
       {section === "inspect" && (
         <div id="panel-inspect" role="tabpanel" aria-labelledby="tab-inspect" className="space-y-4">
           <Card>
             <CardHeader
               icon={<Info size={18} />}
-              title={t("Inspect Model File")}
+              title={t("Inspect Model")}
               description={t(
-                "Enter any repository-relative or absolute path to a .pth checkpoint to read its architecture and training parameters.",
+                "Select an installed voice model to inspect its architecture, epochs, and training parameters.",
               )}
             />
-            <div className="grid max-w-xl gap-2">
-              <label htmlFor="custom-pth-input" className="sr-only">
-                {t("Path to .pth checkpoint")}
-              </label>
-              <div className="form-action-row">
-                <input
-                  id="custom-pth-input"
-                  type="text"
-                  value={customPth}
-                  onChange={(e) => setCustomPth(e.target.value)}
-                  placeholder="logs/my-model/my-model.pth"
-                  className="min-w-0 h-[var(--action-height)]"
-                  aria-describedby={`${"custom-pth-input"}-help`}
+            <div className="grid max-w-2xl gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2.5 items-center">
+                <ModelDropdown
+                  id="inspect-model-select"
+                  models={models.map((m) => m.pthPath)}
+                  selectedModel={customPth}
+                  onSelect={(path) => {
+                    setCustomPth(path);
+                    void inspectCustom(path);
+                  }}
+                  onRefresh={() => void loadLibrary(true)}
                 />
-                <Button onClick={inspectCustom} icon={<Info size={16} />}>
+                <Button onClick={() => void inspectCustom()} icon={<Info size={15} />}>
                   {t("Inspect File")}
                 </Button>
               </div>
-              <SettingHelp text={t(SETTING_HELP.modelInspect)} controlId="custom-pth-input" />
+              <Disclosure title={t("Advanced Settings")}>
+                <div className="space-y-2 pt-2">
+                  <label htmlFor="custom-pth-input">{t("Path to .pth checkpoint")}</label>
+                  <div className="form-action-row">
+                    <input
+                      id="custom-pth-input"
+                      type="text"
+                      value={customPth}
+                      onChange={(e) => setCustomPth(e.target.value)}
+                      placeholder="logs/my-model/my-model.pth"
+                      className="min-w-0 h-[var(--action-height)]"
+                      aria-describedby="custom-pth-input-help"
+                    />
+                    <Button variant="ghost" onClick={() => void inspectCustom()} icon={<Info size={15} />}>
+                      {t("Inspect File")}
+                    </Button>
+                  </div>
+                  <SettingHelp text={t(SETTING_HELP.modelInspect)} controlId="custom-pth-input" />
+                </div>
+              </Disclosure>
             </div>
           </Card>
           <ModelInfoCard

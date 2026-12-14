@@ -26,11 +26,12 @@ function InferenceWorkspace() {
   const searchParams = useSearchParams();
   const linkedModel = searchParams.get("model");
   const linkedIndex = searchParams.get("index");
+  const linkedAudio = searchParams.get("audio");
   const [mode, setMode] = useWorkspaceState<"single" | "batch">("page:inference:mode", "single");
   const { t } = useI18n();
 
   useEffect(() => {
-    if (searchParams.get("model")) setMode("single");
+    if (searchParams.get("model") || searchParams.get("audio")) setMode("single");
   }, [searchParams, setMode]);
 
   return (
@@ -38,8 +39,7 @@ function InferenceWorkspace() {
       <PageHeader
         title={t("Convert Audio")}
         description={t("Convert audio files using trained voice models with single and batch processing.")}
-      />
-      <div className="flex min-w-0">
+      >
         <SegmentedControl
           value={mode}
           onChange={setMode}
@@ -50,10 +50,10 @@ function InferenceWorkspace() {
             { value: "batch", label: t("Batch"), icon: Layers },
           ]}
         />
-      </div>
+      </PageHeader>
       <PersistentWorkspace active={mode === "single"}>
         <div id="panel-single" role="tabpanel" aria-labelledby="tab-single">
-          <InferenceForm linkedModel={linkedModel} linkedIndex={linkedIndex} />
+          <InferenceForm linkedModel={linkedModel} linkedIndex={linkedIndex} linkedAudio={linkedAudio} />
         </div>
       </PersistentWorkspace>
       <PersistentWorkspace active={mode === "batch"}>

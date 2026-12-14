@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Music, RefreshCw } from "lucide-react";
+import { Loader2, Music, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ModelPresetStatus from "@/components/ModelPresetStatus";
 import type { ModelMetadata } from "@/components/models/ModelInfoCard";
@@ -34,6 +34,9 @@ interface VoiceModelCardProps extends Omit<VoiceModelFieldProps, "compact" | "la
   onSpeakerChange: (sid: number) => void;
   className?: string;
   step?: number;
+  title?: string;
+  description?: string;
+  statusLabel?: string;
   onMetadata?: (metadata: ModelMetadata) => void;
 }
 
@@ -53,6 +56,9 @@ export default function VoiceModelCard({
   onSpeakerChange: setSid,
   className = "",
   step,
+  title,
+  description,
+  statusLabel,
   onMetadata,
 }: VoiceModelCardProps) {
   const { t } = useI18n();
@@ -134,13 +140,13 @@ export default function VoiceModelCard({
       <CardHeader
         step={step}
         icon={<Music size={18} className="text-white" />}
-        title={t("Voice Model")}
-        description={t(SETTING_HELP.voiceModel)}
+        title={title ?? t("Voice Model")}
+        description={description ?? t(SETTING_HELP.voiceModel)}
         action={
           <div className="flex items-center gap-2">
             {pthPath && (
               <Badge variant="success" size="sm" dot>
-                {t("Ready")}
+                {statusLabel ?? t("Ready")}
               </Badge>
             )}
             <IconButton icon={<RefreshCw size={14} />} label={t("Refresh")} onClick={refreshModels} />
@@ -163,43 +169,43 @@ export default function VoiceModelCard({
         onIndexChange={setIndexPath}
       />
       <ModelPresetStatus />
-      {/* Enriched Model Metadata with deep inspection extraction */}
+      {/* Full model details shown cleanly with generous workspace width */}
       {pthPath && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-neutral-400 px-0.5">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-semibold text-neutral-300">{t("Model Architecture")}</span>
+          <div className="flex items-center justify-between gap-2 px-0.5 text-xs">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="font-medium text-[var(--muted)]">{t("Model Architecture")}</span>
               {inspectLoading && (
-                <span className="flex items-center gap-1 text-[11px] text-neutral-400">
-                  <Loader2 size={11} className="animate-spin text-neutral-300" />
+                <span className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                  <Loader2 size={12} className="animate-spin text-[var(--muted)]" />
                   <span>{t("Extracting info…")}</span>
                 </span>
               )}
               {inspectMeta?.version && inspectMeta.version !== "None" && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white font-sans uppercase border border-white/10">
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--input-bg)] border border-[var(--border)] text-[var(--heading)] uppercase">
                   {inspectMeta.version}
                 </span>
               )}
             </div>
             {inspectMeta?.author && inspectMeta.author !== "None" && (
-              <span className="text-[11px] text-neutral-300 truncate max-w-[150px]">
-                {t("by")} <strong className="text-white font-medium">{inspectMeta.author}</strong>
+              <span className="text-[11px] text-[var(--muted)] truncate max-w-[160px]">
+                {t("by")} <strong className="text-[var(--heading)] font-medium">{inspectMeta.author}</strong>
               </span>
             )}
           </div>
 
           {inspectError && !inspectLoading && <Alert variant="warning">{inspectError}</Alert>}
 
-          <dl className="grid grid-cols-2 wrap-anywhere gap-x-3 gap-y-1.5 text-xs text-neutral-400 bg-black/30 p-2.5 rounded-xl border border-white/5 [&>div]:min-w-0">
+          <dl className="grid grid-cols-2 sm:grid-cols-3 wrap-anywhere gap-x-3 gap-y-2 text-xs text-[var(--muted)] bg-[var(--input-bg)] p-3 rounded-lg border border-[var(--border)] [&>div]:min-w-0 m-0">
             <div>
-              <dt>{t("Weights")}</dt>
-              <dd className="text-white font-medium">
+              <dt className="text-[11px] text-[var(--muted)]">{t("Weights")}</dt>
+              <dd className="text-[var(--heading)] font-medium tabular-nums m-0 mt-0.5">
                 {selectedMeta?.pthSize ? humanSize(selectedMeta.pthSize) : "—"}
               </dd>
             </div>
             <div>
-              <dt>{t("Index")}</dt>
-              <dd className="text-white font-medium">
+              <dt className="text-[11px] text-[var(--muted)]">{t("Index")}</dt>
+              <dd className="text-[var(--heading)] font-medium tabular-nums truncate m-0 mt-0.5">
                 {selectedMeta?.indexSize
                   ? humanSize(selectedMeta.indexSize)
                   : indexPath
@@ -228,12 +234,14 @@ export default function VoiceModelCard({
                 value === "" || value === "None" || (row.numeric && Number.isNaN(Number(value)));
               return (
                 <div key={row.label}>
-                  <dt>{row.label}</dt>
-                  <dd className="text-white font-medium">
+                  <dt className="text-[11px] text-[var(--muted)] truncate" title={row.label}>
+                    {row.label}
+                  </dt>
+                  <dd className="text-[var(--heading)] font-medium tabular-nums m-0 mt-0.5">
                     {inspectLoading ? (
                       <span
                         aria-hidden="true"
-                        className="block h-3.5 w-20 rounded bg-white/10 animate-pulse"
+                        className="block h-3.5 w-16 rounded bg-white/10 animate-pulse"
                       />
                     ) : missing ? (
                       "—"
@@ -263,23 +271,26 @@ export default function VoiceModelCard({
               );
             })}
             <div>
-              <dt>{t("Speakers")}</dt>
-              <dd className="text-white font-medium">
+              <dt className="text-[11px] text-[var(--muted)]">{t("Speakers")}</dt>
+              <dd className="text-[var(--heading)] font-medium tabular-nums m-0 mt-0.5">
                 {speakers.length > 0 ? speakers.length : inspectMeta?.speakers_id || 1}
               </dd>
             </div>
             {selectedMeta?.folder && (
               <div>
-                <dt>{t("Folder")}</dt>
-                <dd className="text-white font-medium truncate" title={selectedMeta.folder}>
+                <dt className="text-[11px] text-[var(--muted)]">{t("Folder")}</dt>
+                <dd
+                  className="text-[var(--heading)] font-medium truncate m-0 mt-0.5"
+                  title={selectedMeta.folder}
+                >
                   {selectedMeta.folder}
                 </dd>
               </div>
             )}
             {selectedMeta?.modifiedAt && (
               <div>
-                <dt>{t("Modified")}</dt>
-                <dd className="text-white font-medium">
+                <dt className="text-[11px] text-[var(--muted)]">{t("Modified")}</dt>
+                <dd className="text-[var(--heading)] font-medium tabular-nums m-0 mt-0.5">
                   {new Date(selectedMeta.modifiedAt).toLocaleDateString()}
                 </dd>
               </div>
@@ -288,8 +299,7 @@ export default function VoiceModelCard({
         </div>
       )}
 
-      {/* Empty state: the card is as tall as the audio one, so use the
-                room to say where models come from instead of leaving a void. */}
+      {/* Empty state: guide directly to Add a voice */}
       {!pthPath && (
         <div className="flex flex-col items-center justify-center text-center gap-3 flex-1 py-6">
           <Music size={26} className="text-neutral-600" />
@@ -299,8 +309,8 @@ export default function VoiceModelCard({
               : t("Pick a voice model above — its index file is paired automatically.")}
           </p>
           {models.length === 0 && (
-            <Button href="/models" variant="ghost">
-              {t("Go to Download")}
+            <Button href="/models?tab=download" icon={<Plus size={14} />}>
+              {t("Add a voice")}
             </Button>
           )}
         </div>

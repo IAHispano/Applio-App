@@ -5,6 +5,8 @@ export interface JobActivity {
   status: "queued" | "running" | "done" | "error";
   createdAt: string;
   progress?: number;
+  stage?: string;
+  error?: string;
   stopped?: boolean;
 }
 

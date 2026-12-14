@@ -3,9 +3,14 @@
 import { ArrowRight, Check, CheckCircle2, Copy, RefreshCw, Terminal, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { JobStage } from "@/components/JobStatus";
-import PageHeader from "@/components/layout/PageHeader";
+import SetupAmbientDots from "@/components/setup/SetupAmbientDots";
 import SetupLogLine from "@/components/setup/SetupLogLine";
-import { useAcceptedTerms } from "@/components/setup/TermsModal";
+import {
+  acceptTerms,
+  TermsAgreementBody,
+  useAcceptedTerms,
+  usePrivacyGuide,
+} from "@/components/setup/TermsModal";
 import { Alert, Badge, Button, Card, CardHeader, Disclosure } from "@/components/ui";
 import ProgressBar from "@/components/ui/ProgressBar";
 import { apiSend, errMsg, type Job, pollJob } from "@/lib/api";
@@ -60,6 +65,7 @@ function phaseFromLogs(text: string): number {
 export default function FirstRunSetup({ onComplete }: FirstRunSetupProps) {
   const { t } = useI18n();
   const termsAccepted = useAcceptedTerms();
+  const privacyGuide = usePrivacyGuide();
   const { refresh: refreshSetup } = useSetup();
   const [jobId, setJobId] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -237,263 +243,341 @@ export default function FirstRunSetup({ onComplete }: FirstRunSetupProps) {
     }));
   }, [job?.status, job?.stage, logsText]);
 
+  const completedCount = steps.filter((s) => s.status === "done").length;
+  const ambientProgress =
+    job?.status === "done"
+      ? 1
+      : typeof job?.progress === "number" && Number.isFinite(job.progress)
+        ? Math.max(0.08, Math.min(1, job.progress > 1 ? job.progress / 100 : job.progress))
+        : Math.max(0.12, completedCount / steps.length);
+
   return (
-    <div className="w-full max-w-3xl mx-auto py-3 sm:py-6">
-      <div className="page-stack">
-        <PageHeader
-          guide={false}
-          title={job?.status === "done" ? t("Applio is Ready") : t("Welcome to Applio")}
-          description={
-            job?.status === "done"
-              ? t("Your environment, voice conversion engine, and acoustic models are prepared.")
-              : t(
-                  "We’ll prepare everything you need to start creating with your voice. Setup runs automatically.",
-                )
-          }
-        />
+    <div className="relative flex-1 min-h-full w-full flex flex-col items-center justify-center py-8 sm:py-12 px-2">
+      <SetupAmbientDots active={termsAccepted} progress={ambientProgress} done={job?.status === "done"} />
 
-        {/* Progress Bar Card */}
-        <Card as="section" className="w-full space-y-5">
-          <div className="flex flex-wrap gap-2 items-center justify-between text-sm text-[var(--text)]">
-            <span className="font-medium flex items-center gap-2">
-              {error ? (
-                <XCircle size={16} className="text-red-400" />
-              ) : job?.status === "done" ? (
-                <CheckCircle2 size={16} className="text-white" />
-              ) : (
-                <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
-              )}
-              <span>
-                {job?.status === "done"
-                  ? t("Installation Complete")
-                  : error
-                    ? t("Failed")
-                    : t("Automated Setup in Progress")}
+      <div className="relative z-10 w-full max-w-xl mx-auto flex flex-col gap-5">
+        {/* Centered Welcome Header — orbiting pill on active step, green once complete */}
+        <header className="text-center space-y-3 pb-1">
+          <div className="inline-flex items-center gap-2 text-[11px] font-medium text-[var(--muted)]">
+            {!termsAccepted ? (
+              <span className="setup-pill-orbit">
+                <span>
+                  <span className="font-mono text-[10px] text-[var(--muted)]">1</span>
+                  <span>{t("Terms of Use")}</span>
+                </span>
               </span>
-            </span>
-            <span className="text-neutral-400">
-              {t("%s / %s Steps")
-                .replace("%s", String(steps.filter((s) => s.status === "done").length))
-                .replace("%s", String(steps.length))}
-            </span>
-          </div>
-
-          {!error && (
-            <ProgressBar
-              progress={job?.status === "done" ? 100 : job?.status === "running" ? job.progress : undefined}
-              label={t("Automated Setup in Progress")}
-              activity={
-                job?.status === "done" ? (
-                  t("Installation Complete")
-                ) : job ? (
-                  <JobStage job={job} />
-                ) : (
-                  t("Preparing…")
-                )
-              }
-            />
-          )}
-
-          {/* Checklist */}
-          <ol className="list-none m-0 p-0 space-y-2">
-            {steps.map((step, index) => {
-              const isDone = step.status === "done";
-              const isFailed = !!error && step.status === "running";
-              const isRunning = step.status === "running" && !error;
-
-              return (
-                <li
-                  key={step.id}
-                  aria-current={isRunning || isFailed ? "step" : undefined}
-                  className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-all duration-200 ${
-                    isDone
-                      ? "bg-emerald-500/[0.05] border-emerald-500/20 text-neutral-200"
-                      : isFailed
-                        ? "bg-red-500/[0.05] border-red-500/20 text-neutral-200"
-                        : isRunning
-                          ? "bg-white/[0.06] border-white/20 text-white shadow-sm"
-                          : "bg-white/[0.02] border-white/5 text-neutral-500"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div
-                      aria-hidden="true"
-                      className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 border border-current/15 text-xs tabular-nums"
-                    >
-                      {isDone ? (
-                        <CheckCircle2 className="w-4 h-4 text-white" />
-                      ) : isFailed ? (
-                        <XCircle className="w-4 h-4 text-red-400" />
-                      ) : isRunning ? (
-                        <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse" />
-                      ) : (
-                        <span className="font-mono tabular-nums lining-nums leading-none">{index + 1}</span>
-                      )}
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold m-0">{t(step.title)}</p>
-                    </div>
-                  </div>
-
-                  <Badge
-                    variant={isDone ? "success" : isFailed ? "danger" : isRunning ? "info" : "neutral"}
-                    dot={isRunning}
-                    size="sm"
-                  >
-                    {isDone
-                      ? t("Ready")
-                      : isFailed
-                        ? t("Failed")
-                        : isRunning
-                          ? t(step.activity)
-                          : t("Queued")}
-                  </Badge>
-                </li>
-              );
-            })}
-          </ol>
-          {!error && job?.status !== "done" && (
-            <p className="m-0 text-xs leading-relaxed text-[var(--muted)]">
-              {t("Keep Applio open. This may take a few minutes, depending on your connection and computer.")}
-            </p>
-          )}
-        </Card>
-
-        {/* Error Alert */}
-        {error && (
-          <Alert
-            variant="error"
-            title={t("Setup Encountered an Issue")}
-            copyText={[
-              "Applio Setup Error:",
-              error,
-              job?.id ? `Job ID: ${job.id}` : null,
-              job?.errorDetails
-                ? `\nError Details:\n${job.errorDetails}`
-                : job?.logs && job.logs.length > 0
-                  ? `\nRecent Console Logs:\n${cleanJobLogs(job.logs).slice(-60).join("\n")}`
-                  : null,
-            ]
-              .filter(Boolean)
-              .join("\n")}
-          >
-            <div className="space-y-2">
-              <p className="m-0 leading-relaxed text-xs">{error}</p>
-              <div className="flex items-center gap-2 pt-1">
-                <Button onClick={retry} icon={<RefreshCw size={13} />}>
-                  {t("Retry Automated Setup")}
-                </Button>
-              </div>
-            </div>
-          </Alert>
-        )}
-
-        <Disclosure
-          title={t("Technical Details & Logs")}
-          icon={<Terminal size={15} />}
-          open={logsOpen}
-          onToggle={setLogsOpen}
-          className="w-full"
-        >
-          {error && job?.errorDetails && (
-            <div className="space-y-2">
-              <p className="m-0 text-xs font-semibold">{t("Failure details")}</p>
-              <pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-red-500/5 p-3 text-xs text-red-300 select-text">
-                {job.errorDetails}
-              </pre>
-            </div>
-          )}
-          <CardHeader
-            title={
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-white">{t("Activity Details")}</span>
-                {job?.status === "running" && (
-                  <Badge variant="neutral" dot size="sm">
-                    {t("Live")}
-                  </Badge>
-                )}
-                {job?.status === "done" && (
-                  <Badge variant="neutral" size="sm">
-                    {t("Complete")}
-                  </Badge>
-                )}
-                {job?.status === "error" && (
-                  <Badge variant="danger" size="sm">
-                    {t("Error")}
-                  </Badge>
-                )}
-              </div>
-            }
-            action={
-              <div className="flex items-center gap-2">
-                {displayLogs.length > 0 && (
-                  <span className="text-[11px] text-neutral-400 tabular-nums">
-                    {displayLogs.length} {displayLogs.length === 1 ? t("line") : t("lines")}
-                  </span>
-                )}
-                <Button
-                  variant="ghost"
-                  onClick={handleCopyLogs}
-                  disabled={!displayLogs.length}
-                  title={t("Copy logs to clipboard")}
-                  icon={copied ? <Check size={12} className="text-white" /> : <Copy size={12} />}
-                >
-                  {copied ? t("Copied") : t("Copy")}
-                </Button>
-              </div>
-            }
-          />
-
-          <div
-            ref={logsRef}
-            id="setup-console-logs"
-            role="log"
-            aria-live={logsOpen ? "polite" : "off"}
-            aria-label={t("Live console output")}
-            className="w-full p-3 sm:p-3.5 rounded-xl border border-white/5 bg-black/50 text-xs h-80 overflow-y-auto space-y-0.5 font-mono select-text scrollbar-thin"
-          >
-            {displayLogs.length ? (
-              displayLogs.map((entry, idx) =>
-                isHiddenSetupLine(entry) ? null : (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: append-only activity logs
-                  <div key={`log-${idx}`} className="flex items-start gap-2 leading-relaxed">
-                    <span className="text-neutral-600 text-[10px] select-none shrink-0 w-6 text-right tabular-nums pt-0.5">
-                      {idx + 1}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <SetupLogLine text={entry} />
-                    </div>
-                  </div>
-                ),
-              )
             ) : (
-              <div className="h-full w-full flex items-center gap-2 justify-center text-neutral-500 text-xs italic">
-                <span className="w-1.5 h-1.5 rounded-full bg-white/40 animate-pulse" />
-                <span>{t("Initializing setup stream…")}</span>
-              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[color-mix(in_srgb,var(--ok)_28%,var(--border))] bg-[color-mix(in_srgb,var(--ok)_7%,var(--surface))] text-[var(--ok)] transition-colors">
+                <Check size={11} aria-hidden="true" />
+                <span>{t("Terms of Use")}</span>
+              </span>
+            )}
+
+            <span aria-hidden="true" className="w-6 h-px bg-[var(--border)]" />
+
+            {termsAccepted && job?.status !== "done" && !error ? (
+              <span className="setup-pill-orbit">
+                <span>
+                  <span className="font-mono text-[10px] text-[var(--muted)]">2</span>
+                  <span>{t("Setup")}</span>
+                </span>
+              </span>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                  job?.status === "done"
+                    ? "border-[color-mix(in_srgb,var(--ok)_28%,var(--border))] bg-[color-mix(in_srgb,var(--ok)_7%,var(--surface))] text-[var(--ok)]"
+                    : error
+                      ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)]"
+                      : "border-[var(--border)] bg-[var(--surface)]/50 text-[var(--muted)]"
+                }`}
+              >
+                {job?.status === "done" ? (
+                  <Check size={11} aria-hidden="true" />
+                ) : (
+                  <span className="font-mono text-[10px]">2</span>
+                )}
+                <span>{t("Setup")}</span>
+              </span>
             )}
           </div>
-        </Disclosure>
 
-        {/* Launch Button when Done */}
-        {job?.status === "done" && (
-          <div className="flex justify-end pt-1 animate-in fade-in duration-300">
-            <Button
-              onClick={() => void finishSetup()}
-              disabled={restarting}
-              className="w-full sm:w-auto"
-              iconAfter={<ArrowRight size={16} />}
-            >
-              {restarting
-                ? t(desktop ? "Restarting Applio…" : "Checking engine status…")
-                : countdown !== null
-                  ? t(desktop ? "Restarting Applio (%ss)…" : "Entering Applio (%ss)…").replace(
-                      "%s",
-                      String(countdown),
-                    )
-                  : t(desktop ? "Restart Applio" : "Launch Applio")}
-            </Button>
+          <div className="space-y-2">
+            <h1 className="title text-[28px] sm:text-[32px] leading-tight text-[var(--heading)] m-0">
+              {job?.status === "done" ? t("Applio is Ready") : t("Welcome to Applio")}
+            </h1>
+            <p className="field-help m-0 max-w-md mx-auto">
+              {!termsAccepted
+                ? t("Before you get started, here are a few basics for using Applio responsibly.")
+                : job?.status === "done"
+                  ? t("Your environment, voice conversion engine, and acoustic models are prepared.")
+                  : t(
+                      "We’ll prepare everything you need to start creating with your voice. Setup runs automatically.",
+                    )}
+            </p>
           </div>
+        </header>
+
+        {/* Step 1: Terms of Use (still dot-matrix backdrop) */}
+        {!termsAccepted ? (
+          <Card as="section" className="w-full space-y-5 bg-[var(--surface)]/92 backdrop-blur-md">
+            <TermsAgreementBody privacyGuide={privacyGuide} />
+            <div className="flex items-center justify-end pt-2 border-t border-[var(--border)]">
+              <Button onClick={acceptTerms} iconAfter={<ArrowRight size={15} />}>
+                {t("Accept & Continue")}
+              </Button>
+            </div>
+          </Card>
+        ) : (
+          <>
+            {/* Step 2: Automated Setup (animated progressive dot-matrix backdrop) */}
+            <Card as="section" className="w-full space-y-5 bg-[var(--surface)]/92 backdrop-blur-md">
+              <div className="flex flex-wrap gap-2 items-center justify-between text-xs text-[var(--text)]">
+                <span className="font-semibold flex items-center gap-2 text-[var(--heading)]">
+                  {error ? (
+                    <XCircle size={15} className="text-[var(--err)]" />
+                  ) : job?.status === "done" ? (
+                    <CheckCircle2 size={15} className="text-[var(--ok)]" />
+                  ) : (
+                    <span className="size-2 rounded-full bg-[var(--accent)] animate-pulse" />
+                  )}
+                  <span>
+                    {job?.status === "done"
+                      ? t("Installation Complete")
+                      : error
+                        ? t("Failed")
+                        : t("Automated Setup in Progress")}
+                  </span>
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-[var(--muted)]">
+                  {t("%s / %s Steps")
+                    .replace("%s", String(completedCount))
+                    .replace("%s", String(steps.length))}
+                </span>
+              </div>
+
+              {!error && (
+                <ProgressBar
+                  progress={
+                    job?.status === "done" ? 100 : job?.status === "running" ? job.progress : undefined
+                  }
+                  label={t("Automated Setup in Progress")}
+                  activity={
+                    job?.status === "done" ? (
+                      t("Installation Complete")
+                    ) : job ? (
+                      <JobStage job={job} />
+                    ) : (
+                      t("Preparing…")
+                    )
+                  }
+                />
+              )}
+
+              {/* Checklist */}
+              <ol className="list-none m-0 p-0 space-y-2">
+                {steps.map((step, index) => {
+                  const isDone = step.status === "done";
+                  const isFailed = !!error && step.status === "running";
+                  const isRunning = step.status === "running" && !error;
+
+                  return (
+                    <li
+                      key={step.id}
+                      aria-current={isRunning || isFailed ? "step" : undefined}
+                      className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border transition-colors duration-200 ${
+                        isDone
+                          ? "bg-[color-mix(in_srgb,var(--ok)_5%,var(--input-bg))] border-[color-mix(in_srgb,var(--ok)_24%,var(--border))] text-[var(--text)]"
+                          : isFailed
+                            ? "bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--text)]"
+                            : isRunning
+                              ? "bg-[var(--accent-soft)] border-[var(--focus-border)] text-[var(--heading)]"
+                              : "bg-[var(--input-bg)] border-[var(--border)] text-[var(--muted)]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          aria-hidden="true"
+                          className="size-6 rounded-full flex items-center justify-center shrink-0 border border-current/15 text-[11px] tabular-nums"
+                        >
+                          {isDone ? (
+                            <CheckCircle2 className="size-3.5 text-[var(--ok)]" />
+                          ) : isFailed ? (
+                            <XCircle className="size-3.5 text-[var(--err)]" />
+                          ) : isRunning ? (
+                            <span className="size-2 rounded-full bg-[var(--accent)] animate-pulse" />
+                          ) : (
+                            <span className="font-mono tabular-nums lining-nums leading-none">
+                              {index + 1}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-medium m-0 truncate">{t(step.title)}</p>
+                      </div>
+
+                      <Badge
+                        variant={isDone ? "success" : isFailed ? "danger" : isRunning ? "info" : "neutral"}
+                        dot={isRunning}
+                        size="sm"
+                      >
+                        {isDone
+                          ? t("Ready")
+                          : isFailed
+                            ? t("Failed")
+                            : isRunning
+                              ? t(step.activity)
+                              : t("Queued")}
+                      </Badge>
+                    </li>
+                  );
+                })}
+              </ol>
+              {!error && job?.status !== "done" && (
+                <p className="m-0 text-center text-[11.5px] leading-relaxed text-[var(--muted)]">
+                  {t(
+                    "Keep Applio open. This may take a few minutes, depending on your connection and computer.",
+                  )}
+                </p>
+              )}
+            </Card>
+
+            {/* Error Alert */}
+            {error && (
+              <Alert
+                variant="error"
+                title={t("Setup Encountered an Issue")}
+                copyText={[
+                  "Applio Setup Error:",
+                  error,
+                  job?.id ? `Job ID: ${job.id}` : null,
+                  job?.errorDetails
+                    ? `\nError Details:\n${job.errorDetails}`
+                    : job?.logs && job.logs.length > 0
+                      ? `\nRecent Console Logs:\n${cleanJobLogs(job.logs).slice(-60).join("\n")}`
+                      : null,
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+              >
+                <div className="space-y-2">
+                  <p className="m-0 leading-relaxed text-xs">{error}</p>
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button onClick={retry} icon={<RefreshCw size={13} />}>
+                      {t("Retry Automated Setup")}
+                    </Button>
+                  </div>
+                </div>
+              </Alert>
+            )}
+
+            <Disclosure
+              title={t("Technical Details & Logs")}
+              icon={<Terminal size={15} />}
+              open={logsOpen}
+              onToggle={setLogsOpen}
+              className="w-full bg-[var(--surface)]/85 backdrop-blur-md"
+            >
+              {error && job?.errorDetails && (
+                <div className="space-y-2">
+                  <p className="m-0 text-xs font-semibold">{t("Failure details")}</p>
+                  <pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-red-500/5 p-3 text-xs text-red-300 select-text">
+                    {job.errorDetails}
+                  </pre>
+                </div>
+              )}
+              <CardHeader
+                title={
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-white">{t("Activity Details")}</span>
+                    {job?.status === "running" && (
+                      <Badge variant="neutral" dot size="sm">
+                        {t("Live")}
+                      </Badge>
+                    )}
+                    {job?.status === "done" && (
+                      <Badge variant="neutral" size="sm">
+                        {t("Complete")}
+                      </Badge>
+                    )}
+                    {job?.status === "error" && (
+                      <Badge variant="danger" size="sm">
+                        {t("Error")}
+                      </Badge>
+                    )}
+                  </div>
+                }
+                action={
+                  <div className="flex items-center gap-2">
+                    {displayLogs.length > 0 && (
+                      <span className="text-[11px] text-neutral-400 tabular-nums">
+                        {displayLogs.length} {displayLogs.length === 1 ? t("line") : t("lines")}
+                      </span>
+                    )}
+                    <Button
+                      variant="ghost"
+                      onClick={handleCopyLogs}
+                      disabled={!displayLogs.length}
+                      title={t("Copy logs to clipboard")}
+                      icon={copied ? <Check size={12} className="text-white" /> : <Copy size={12} />}
+                    >
+                      {copied ? t("Copied") : t("Copy")}
+                    </Button>
+                  </div>
+                }
+              />
+
+              <div
+                ref={logsRef}
+                id="setup-console-logs"
+                role="log"
+                aria-live={logsOpen ? "polite" : "off"}
+                aria-label={t("Live console output")}
+                className="w-full p-3 sm:p-3.5 rounded-xl border border-white/5 bg-black/50 text-xs h-80 overflow-y-auto space-y-0.5 font-mono select-text scrollbar-thin"
+              >
+                {displayLogs.length ? (
+                  displayLogs.map((entry, idx) =>
+                    isHiddenSetupLine(entry) ? null : (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: append-only activity logs
+                      <div key={`log-${idx}`} className="flex items-start gap-2 leading-relaxed">
+                        <span className="text-neutral-600 text-[10px] select-none shrink-0 w-6 text-right tabular-nums pt-0.5">
+                          {idx + 1}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <SetupLogLine text={entry} />
+                        </div>
+                      </div>
+                    ),
+                  )
+                ) : (
+                  <div className="h-full w-full flex items-center gap-2 justify-center text-neutral-500 text-xs italic">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white/40 animate-pulse" />
+                    <span>{t("Initializing setup stream…")}</span>
+                  </div>
+                )}
+              </div>
+            </Disclosure>
+
+            {/* Launch Button when Done */}
+            {job?.status === "done" && (
+              <div className="flex justify-end pt-1 animate-in fade-in duration-300">
+                <Button
+                  onClick={() => void finishSetup()}
+                  disabled={restarting}
+                  className="w-full sm:w-auto"
+                  iconAfter={<ArrowRight size={16} />}
+                >
+                  {restarting
+                    ? t(desktop ? "Restarting Applio…" : "Checking engine status…")
+                    : countdown !== null
+                      ? t(desktop ? "Restarting Applio (%ss)…" : "Entering Applio (%ss)…").replace(
+                          "%s",
+                          String(countdown),
+                        )
+                      : t(desktop ? "Restart Applio" : "Launch Applio")}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

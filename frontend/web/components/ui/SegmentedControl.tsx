@@ -60,12 +60,7 @@ function SegmentedControlInner<T extends string>({
 
   return (
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: role is tablist|radiogroup, aria-label is valid on both
-    <div
-      className="segmented max-w-full min-w-0"
-      style={{ width: `min(100%, calc(${options.length} * var(--segment-width, 9.5rem)))` }}
-      role={listRole}
-      aria-label={ariaLabel}
-    >
+    <div className="segmented max-w-full min-w-0" role={listRole} aria-label={ariaLabel}>
       {options.map((option, idx) => {
         const Icon = option.icon;
         const active = idx === activeIndex;

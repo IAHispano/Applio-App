@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Activity,
   AlertCircle,
   ArrowRight,
   Check,
@@ -14,6 +15,7 @@ import {
   Loader2,
   Save,
   Search,
+  Sparkles,
   StopCircle,
   Terminal,
 } from "lucide-react";
@@ -337,6 +339,45 @@ export default function TrainingConsole({
         <Alert variant="error" onDismiss={() => setError("")}>
           {error}
         </Alert>
+      )}
+
+      {job?.status === "done" && (
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--ok)_35%,transparent)] bg-[color-mix(in_srgb,var(--ok)_6%,var(--input-bg))] p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 size={18} className="text-[var(--ok)] shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[var(--heading)] m-0">
+                {t("Training Completed Successfully")}
+              </p>
+              <p className="text-xs text-[var(--muted)] m-0">
+                {t("Your trained voice is ready to test in Convert Audio or manage in Voices.")}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              href={(() => {
+                const res = job.result as
+                  | { modelPath?: string; pthPath?: string; indexPath?: string }
+                  | undefined;
+                const modelPath = res?.modelPath || res?.pthPath;
+                if (!modelPath) return "/inference";
+                const params = new URLSearchParams({ model: modelPath });
+                if (res?.indexPath) params.set("index", res.indexPath);
+                return `/inference?${params.toString()}`;
+              })()}
+              icon={<Sparkles size={14} />}
+            >
+              {t("Test this voice")}
+            </Button>
+            <Button href="/models" variant="ghost">
+              {t("Voices")}
+            </Button>
+            <Button href="/tensorboard" variant="ghost" icon={<Activity size={14} />}>
+              {t("TensorBoard")}
+            </Button>
+          </div>
+        </div>
       )}
 
       {job?.status === "error" && !error && (

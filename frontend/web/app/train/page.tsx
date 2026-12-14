@@ -452,8 +452,27 @@ export default function TrainPage() {
     <div className="w-full max-w-[1920px] mx-auto page-stack">
       <PageHeader
         title={t("Training")}
-        description={t("First set up your project below, then choose Automatic or Manual training.")}
-      />
+        description={t("Set up your dataset and hardware, then train automatically or step by step.")}
+      >
+        <SegmentedControl
+          value={trainMode}
+          onChange={setTrainMode}
+          ariaLabel={t("Training mode")}
+          tabPanels
+          options={[
+            { value: "auto", label: t("Automatic"), icon: Zap },
+            { value: "manual", label: t("Manual"), icon: Layers },
+          ]}
+        />
+        <Button
+          href="/tensorboard"
+          variant="ghost"
+          className="app-button-compact"
+          icon={<Activity size={14} />}
+        >
+          {t("TensorBoard")}
+        </Button>
+      </PageHeader>
 
       {/* Shared top section: Model & Compute Hardware */}
       <TrainingProjectSetup
@@ -485,34 +504,11 @@ export default function TrainPage() {
         }}
       />
 
-      {/* Step 2: choose mode only after the project setup above */}
-      <Card>
-        <CardHeader
-          step={2}
-          icon={<Layers size={18} className="text-white" />}
-          title={t("Choose Training Mode")}
-          description={t(
-            "Automatic runs the full pipeline at once. Manual opens each step for custom parameters.",
-          )}
-        />
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <SegmentedControl
-            value={trainMode}
-            onChange={setTrainMode}
-            ariaLabel={t("Training mode")}
-            tabPanels
-            options={[
-              { value: "auto", label: t("Automatic"), icon: Zap },
-              { value: "manual", label: t("Manual"), icon: Layers },
-            ]}
-          />
-          {!modelName.trim() && (
-            <p className="text-xs text-amber-400 m-0">
-              {t("Set a model name in Step 1 first — every training run needs a project identity.")}
-            </p>
-          )}
-        </div>
-      </Card>
+      {!modelName.trim() && (
+        <p className="text-xs text-amber-400 m-0">
+          {t("Set a model name in Step 1 first — every training run needs a project identity.")}
+        </p>
+      )}
 
       {/* AUTOMATIC VIEW */}
       {trainMode === "auto" && (
@@ -552,7 +548,7 @@ export default function TrainPage() {
         <div id="panel-manual" role="tabpanel" aria-labelledby="tab-manual" className="space-y-4">
           <Card>
             <CardHeader
-              step={3}
+              step={2}
               icon={<Layers size={18} className="text-white" />}
               title={t("Manual Training Setup")}
               description={t("Run steps 1–4 in order. Each step opens a dialog with its settings.")}

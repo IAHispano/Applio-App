@@ -5,7 +5,7 @@ import JobNotifications from "@/components/JobNotifications";
 import AppShell from "@/components/layout/AppShell";
 import SkipLink from "@/components/layout/SkipLink";
 import AutoUpdateModal from "@/components/setup/AutoUpdateModal";
-import TermsModal from "@/components/setup/TermsModal";
+import TermsModal, { PrivacyGuideProvider } from "@/components/setup/TermsModal";
 import YourDataDocument from "@/components/setup/YourDataDocument";
 import { RemoteBridgeProvider } from "@/lib/bridge-mode";
 import { ECOSYSTEM } from "@/lib/ecosystem";
@@ -41,12 +41,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <RemoteBridgeProvider>
             <ThemeProvider>
               <SetupProvider>
-                <SkipLink />
-                <AppShell>{children}</AppShell>
-                <TermsModal privacyGuide={<YourDataDocument embedded />} />
-                <AutoUpdateModal />
-                <Toaster />
-                <JobNotifications />
+                <PrivacyGuideProvider privacyGuide={<YourDataDocument embedded />}>
+                  <SkipLink />
+                  <AppShell>{children}</AppShell>
+                  <TermsModal privacyGuide={<YourDataDocument embedded />} />
+                  <AutoUpdateModal />
+                  <Toaster />
+                  <JobNotifications />
+                </PrivacyGuideProvider>
               </SetupProvider>
             </ThemeProvider>
           </RemoteBridgeProvider>

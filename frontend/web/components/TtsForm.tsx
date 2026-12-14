@@ -276,14 +276,14 @@ export default function TtsForm() {
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                <FormField label={t("TTS Voices")} htmlFor="tts-voice-select">
+                <FormField label={t("Reading voice")} htmlFor="tts-voice-select">
                   <CustomSelect
                     id="tts-voice-select"
                     value={voice}
                     onChange={(e) => setVoice(e.target.value)}
                     className="w-full mt-1"
                     searchable
-                    description={t(SETTING_HELP.ttsVoice)}
+                    description={t("Spoken voice that reads your text and sets pronunciation and accent.")}
                     options={voices.map((v) => ({
                       value: v.shortName,
                       label: `${v.friendlyName} (${v.gender})`,
@@ -310,6 +310,8 @@ export default function TtsForm() {
 
           <VoiceModelCard
             step={2}
+            title={t("Target voice")}
+            description={t("Voice model applied to the synthesized speech.")}
             models={models}
             selectedModel={pthPath}
             indexes={indexes}

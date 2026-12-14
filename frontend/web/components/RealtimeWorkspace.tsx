@@ -1,6 +1,6 @@
 "use client";
 
-import { Gauge, Play, Square } from "lucide-react";
+import { ArrowRight, Gauge, Mic, Play, Radio, Square, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import PageHeader from "@/components/layout/PageHeader";
 import RealtimeDiagnostics from "@/components/RealtimeDiagnostics";
@@ -19,7 +19,7 @@ import { Badge, Button, Disclosure } from "@/components/ui";
 import { EMBEDDER_MODELS, REALTIME_F0_METHODS } from "@/components/ui/PitchMethodSelect";
 import SliderField from "@/components/ui/SliderField";
 import VoiceModelCard from "@/components/VoiceModelCard";
-import { apiGet, apiSend, errMsg, fetchModels } from "@/lib/api";
+import { apiGet, apiSend, errMsg, fetchModels, fileBasename } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { matchIndex } from "@/lib/model-index";
 import { getModelPreset, loadModelPresets, saveModelPreset, useModelPresets } from "@/lib/model-presets";
@@ -1175,6 +1175,13 @@ export default function RealtimeWorkspace({ active = true }: { active?: boolean 
     if (calibrating || recOn) setRealtimeToolsOpen(true);
   }, [calibrating, recOn]);
 
+  const activeInputLabel = inputs.find((device) => device.id === inDev)?.label || t("Not selected");
+  const activeOutputLabel =
+    outDev === DEFAULT_REALTIME_OUTPUT
+      ? t("System default")
+      : outputs.find((device) => device.id === outDev)?.label || t("Not selected");
+  const activeModelName = model ? fileBasename(model).replace(/\.(pth|onnx)$/i, "") : t("No model");
+
   return (
     <div className="w-full max-w-[1920px] mx-auto page-stack">
       <PageHeader
@@ -1183,24 +1190,86 @@ export default function RealtimeWorkspace({ active = true }: { active?: boolean 
           "Stream low-latency live microphone audio through voice conversion models in real time.",
         )}
         status={
-          <Badge variant={engine?.running ? "success" : "neutral"} dot>
-            {engine?.running ? t("active") : t("stopped")}
+          <Badge variant={streaming ? "success" : engine?.running ? "info" : "neutral"} dot>
+            {streaming
+              ? passthrough
+                ? t("Passthrough")
+                : t("live")
+              : connecting
+                ? t("connecting…")
+                : t("idle")}
           </Badge>
         }
-      />
-      <p className="field-help m-0" role="status" aria-live="polite">
-        {applyingSettings || applyingAudio ? t("Applying settings…") : t("Settings apply while streaming.")}
-      </p>
-      {msg && (
-        <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
-          {msg}
-        </p>
-      )}
+      >
+        {!streaming ? (
+          <Button onClick={startStream} disabled={connecting || !devicesSelected} icon={<Play size={15} />}>
+            {connecting ? t("Preparing…") : t("Start Streaming")}
+          </Button>
+        ) : (
+          <Button variant="danger" onClick={() => stopStream()} icon={<Square size={14} />}>
+            {t("Stop Streaming")}
+          </Button>
+        )}
+      </PageHeader>
+
+      {/* Unified Live Signal Chain Bar */}
+      <section
+        aria-label={t("Live signal chain")}
+        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--input-bg)] border border-[var(--border)] text-[var(--text)] min-w-0 max-w-[220px]">
+            <Mic size={13} className="text-[var(--muted)] shrink-0" aria-hidden="true" />
+            <span className="truncate" title={activeInputLabel}>
+              {activeInputLabel}
+            </span>
+          </span>
+          <ArrowRight size={13} className="text-[var(--muted)] shrink-0" aria-hidden="true" />
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border min-w-0 max-w-[240px] ${
+              streaming
+                ? "border-[color-mix(in_srgb,var(--ok)_40%,transparent)] bg-[color-mix(in_srgb,var(--ok)_8%,var(--input-bg))] text-[var(--heading)]"
+                : "border-[var(--border)] bg-[var(--input-bg)] text-[var(--text)]"
+            }`}
+          >
+            <Radio
+              size={13}
+              className={
+                streaming ? "text-[var(--ok)] animate-pulse shrink-0" : "text-[var(--muted)] shrink-0"
+              }
+              aria-hidden="true"
+            />
+            <span className="truncate font-medium" title={activeModelName}>
+              {activeModelName}
+            </span>
+          </span>
+          <ArrowRight size={13} className="text-[var(--muted)] shrink-0" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--input-bg)] border border-[var(--border)] text-[var(--text)] min-w-0 max-w-[220px]">
+            <Volume2 size={13} className="text-[var(--muted)] shrink-0" aria-hidden="true" />
+            <span className="truncate" title={activeOutputLabel}>
+              {activeOutputLabel}
+            </span>
+          </span>
+        </div>
+        <div
+          className="flex items-center gap-3 text-[11px] text-[var(--muted)]"
+          role="status"
+          aria-live="polite"
+        >
+          <span>
+            {applyingSettings || applyingAudio
+              ? t("Applying settings…")
+              : t("Settings apply while streaming.")}
+          </span>
+          {msg && <span className="text-[var(--text)]">{msg}</span>}
+        </div>
+      </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,0.83fr)_minmax(0,1.17fr)] card-grid items-start">
         <fieldset disabled={calibrating} className="min-w-0 border-0 m-0 p-0">
           <VoiceModelCard
             step={1}
+            statusLabel={t("Model loaded")}
             models={models}
             selectedModel={model}
             indexes={indexes}

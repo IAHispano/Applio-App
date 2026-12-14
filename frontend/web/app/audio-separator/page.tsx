@@ -960,30 +960,45 @@ export default function UvrPage() {
           <JobPanelContent jobId={jobId} activity={activity} embedded showOutput={false} />
           {stems.length > 0 ? (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {stems.map((s) => (
-                <div
-                  key={s.file}
-                  className="p-4 min-w-0 rounded-xl bg-[var(--input-bg)] border border-[var(--border)] space-y-3"
-                >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <Badge variant={/vocals/i.test(s.label) ? "success" : "neutral"} dot>
-                      {t(s.label)}
-                    </Badge>
-                    <Button
-                      href={s.url}
-                      download
-                      variant="ghost"
-                      icon={<Download size={13} />}
-                      aria-label={`${t("Download")} ${t(s.label)}`}
-                    >
-                      {t("Download")}
-                    </Button>
+              {stems.map((s) => {
+                const isVocal = /vocal/i.test(s.label);
+                const convertHref = `/inference?${new URLSearchParams({ audio: s.file }).toString()}`;
+                return (
+                  <div
+                    key={s.file}
+                    className="p-4 min-w-0 rounded-xl bg-[var(--input-bg)] border border-[var(--border)] space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <Badge variant={isVocal ? "success" : "neutral"} dot>
+                        {t(s.label)}
+                      </Badge>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Button
+                          href={convertHref}
+                          variant={isVocal ? "primary" : "ghost"}
+                          className="app-button-compact"
+                          icon={<Wand2 size={13} />}
+                        >
+                          {isVocal ? t("Convert this vocal") : t("Convert Audio")}
+                        </Button>
+                        <Button
+                          href={s.url}
+                          download
+                          variant="ghost"
+                          className="app-button-compact"
+                          icon={<Download size={13} />}
+                          aria-label={`${t("Download")} ${t(s.label)}`}
+                        >
+                          {t("Download")}
+                        </Button>
+                      </div>
+                    </div>
+                    <Disclosure title={t("Preview {file}", { file: t(s.label) })}>
+                      {() => <AudioWavePlayer src={s.url} filename={s.file.split("/").pop() ?? s.file} />}
+                    </Disclosure>
                   </div>
-                  <Disclosure title={t("Preview {file}", { file: t(s.label) })}>
-                    {() => <AudioWavePlayer src={s.url} filename={s.file.split("/").pop() ?? s.file} />}
-                  </Disclosure>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className="text-xs text-neutral-400 m-0 flex items-center gap-2">

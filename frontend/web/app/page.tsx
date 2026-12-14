@@ -179,16 +179,26 @@ export default function Home() {
   const [loadingJobs, setLoadingJobs] = useState(true);
   const [jobId, setJobId] = useWorkspaceState<string | null>("page:app:jobId", null);
   const [forceSetup, setForceSetup] = useState<boolean | null>(null);
+  const [showOverview, setShowOverview] = useState(false);
   const [refreshVersion, refreshDashboard] = useReducer((version: number) => version + 1, 0);
   const [stuck, setStuck] = useState(false);
   const activity = useJob(jobId);
   const { job: prereqJob, isActive: prereqRunning } = activity;
-  const dashboardRefresh = isReady && forceSetup === false ? refreshVersion : null;
+  const dashboardRefresh = isReady && forceSetup === false && showOverview ? refreshVersion : null;
 
   useEffect(() => {
-    const setupParam = new URLSearchParams(window.location.search).get("setup");
+    const params = new URLSearchParams(window.location.search);
+    const setupParam = params.get("setup");
     setForceSetup(setupParam === "1" || setupParam === "true");
+    setShowOverview(params.get("overview") === "1");
   }, []);
+
+  // Always open directly into Convert Audio once setup is complete,
+  // unless the user explicitly asked for the System Diagnostics overview.
+  useEffect(() => {
+    if (!isReady || forceSetup !== false || showOverview) return;
+    router.replace("/inference");
+  }, [isReady, forceSetup, showOverview, router]);
 
   const recheck = useCallback(() => {
     setError("");
@@ -358,9 +368,19 @@ export default function Home() {
       <FirstRunSetup
         onComplete={() => {
           setForceSetup(false);
-          refreshDashboard();
+          router.replace("/inference");
         }}
       />
+    );
+  }
+
+  if (!showOverview) {
+    return (
+      <div className="flex-1 flex items-center justify-center">
+        <p className="text-xs text-[var(--muted)] m-0" role="status">
+          {t("Opening workspace…")}
+        </p>
+      </div>
     );
   }
 
@@ -381,14 +401,14 @@ export default function Home() {
           label={t("Audio files")}
           value={models?.audioCount ?? "—"}
         />
-        <DashboardStat
-          href="/jobs"
-          icon={<Activity size={16} />}
+        <StatTile
           label={t("Active jobs")}
-          value={jobs?.activeJobs ?? "—"}
+          value={<span className="text-xl leading-tight">{jobs?.activeJobs ?? "—"}</span>}
           subtext={
             realtimeLive ? t("Realtime streaming") : jobs?.activeJobs ? t("Processing now") : t("Idle")
           }
+          icon={<Activity size={16} aria-hidden="true" />}
+          className="h-full [&_p]:whitespace-normal [&_p]:wrap-anywhere"
         />
         <DashboardStat
           href="/settings"
@@ -531,11 +551,6 @@ export default function Home() {
             title={t("Recent activity")}
             description={t("Latest voice conversion, training, and separation jobs.")}
             icon={<Clock3 size={17} />}
-            action={
-              <Button href="/jobs" variant="ghost">
-                {t("View all")}
-              </Button>
-            }
           />
           {jobs === null ? (
             <p className="text-sm text-[var(--muted)] m-0">

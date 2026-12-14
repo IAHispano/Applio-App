@@ -1,10 +1,12 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import type React from "react";
 import { useId } from "react";
 import { fileBasename } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { SETTING_HELP } from "@/lib/setting-help";
+import Button from "./Button";
 import CustomSelect from "./CustomSelect";
 import ModelDropdown from "./ModelDropdown";
 import SettingHelp from "./SettingHelp";
@@ -76,6 +78,17 @@ export default function VoiceModelField({
               placeholder={t("Select a voice model…")}
               onOpen={onOpen ?? onRefresh}
               onValueChange={onSelect}
+              emptyAction={
+                models.length === 0 ? (
+                  <Button
+                    href="/models?tab=download"
+                    className="app-button-compact"
+                    icon={<Plus size={13} />}
+                  >
+                    {t("Add a voice")}
+                  </Button>
+                ) : undefined
+              }
               options={models.map((model) => ({
                 value: model,
                 label: fileBasename(model).replace(/\.(pth|onnx)$/i, ""),

@@ -32,9 +32,11 @@ import { useWorkspaceState } from "@/lib/workspace-state";
 export default function InferenceForm({
   linkedModel,
   linkedIndex,
+  linkedAudio = null,
 }: {
   linkedModel: string | null;
   linkedIndex: string | null;
+  linkedAudio?: string | null;
 }) {
   const { t } = useI18n();
 
@@ -139,6 +141,12 @@ export default function InferenceForm({
       window.removeEventListener("focus", onFocus);
     };
   }, [linkedModel, loadAvailableModels, setIndexes, setModels]);
+
+  useEffect(() => {
+    if (!linkedAudio) return;
+    setAudioFile(null);
+    setInputPath(linkedAudio);
+  }, [linkedAudio, setAudioFile, setInputPath]);
 
   const primedRef = useRef("");
   const pendingPairing = useRef<AbortController | null>(null);

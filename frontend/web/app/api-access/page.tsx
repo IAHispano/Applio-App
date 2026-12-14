@@ -421,12 +421,6 @@ export default function ApiAccessPage() {
             icon={<Activity size={18} />}
             title={t("Recent API jobs")}
             description={t("Monitor recent requests submitted through your API keys.")}
-            action={
-              <Link href="/jobs" className="flex gap-1 items-center text-xs">
-                {t("Job history")}
-                <ArrowRight size={13} />
-              </Link>
-            }
           />
           <p className="field-help">
             {t(

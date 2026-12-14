@@ -1,13 +1,13 @@
 "use client";
 
 import {
-  Activity,
   AudioWaveform,
   ChevronDown,
   Database,
-  House,
   LayoutGrid,
+  type LucideIcon,
   Mic,
+  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
@@ -20,10 +20,10 @@ import { useRemoteBridge } from "@/lib/bridge-mode";
 import { useI18n } from "@/lib/i18n";
 
 const PRIMARY_TABS = [
-  { icon: House, label: "Home", to: "/" },
   { icon: Sparkles, label: "Convert Audio", to: "/inference" },
+  { icon: AudioWaveform, label: "Audio Separator", to: "/audio-separator" },
   { icon: Mic, label: "Text to Speech", to: "/tts" },
-  { icon: Database, label: "Models", to: "/models" },
+  { icon: Database, label: "Voices", to: "/models" },
 ] as const;
 
 export function BottomNav() {
@@ -33,7 +33,7 @@ export function BottomNav() {
         { icon: Sparkles, label: "Convert Audio", to: "/inference" },
         { icon: AudioWaveform, label: "Audio Separator", to: "/audio-separator" },
         { icon: Mic, label: "Text to Speech", to: "/tts" },
-        { icon: Activity, label: "Job history", to: "/jobs" },
+        { icon: SlidersHorizontal, label: "Audio Tools", to: "/extra" },
       ]
     : PRIMARY_TABS;
   const pathname = usePathname();
@@ -70,7 +70,7 @@ export function BottomNav() {
     setExpanded(false);
   }, [pathname]);
 
-  const renderTab = (tab: { icon: typeof House; label: string; to: string }) => {
+  const renderTab = (tab: { icon: LucideIcon; label: string; to: string }) => {
     const Icon = tab.icon;
     const current = currentNavigation(pathname, tab.to);
     const active = current && !expanded;

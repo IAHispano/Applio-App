@@ -2,7 +2,10 @@
 
 import {
   Activity,
+  ArrowRight,
+  Bug,
   Check,
+  Code2,
   Cpu,
   FolderOpen,
   HardDrive,
@@ -11,10 +14,13 @@ import {
   Palette,
   Power,
   RefreshCw,
+  ShieldCheck,
   Sliders,
+  Smartphone,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import BridgeModeCard from "@/components/BridgeModeCard";
 import PageHeader from "@/components/layout/PageHeader";
 import ReleaseChanges from "@/components/ReleaseChanges";
 import {
@@ -25,7 +31,6 @@ import {
   CardHeader,
   CustomSelect,
   FormField,
-  SegmentedControl,
   SliderField,
   StatTile,
   ToggleField,
@@ -149,12 +154,54 @@ const THEME_PRESETS: ThemePreset[] = [
 ];
 
 const SETTINGS_SECTIONS = [
-  { value: "settings-general", label: "Preferences", icon: Sliders },
-  { value: "settings-appearance", label: "Appearance", icon: Palette },
-  { value: "settings-audio", label: "Audio engine", icon: Activity },
-  { value: "settings-storage", label: "Storage", icon: HardDrive },
-  { value: "settings-updates", label: "Updates", icon: RefreshCw },
-  { value: "settings-application", label: "Application", icon: Power },
+  {
+    value: "settings-general",
+    label: "Preferences",
+    description: "Language, search filter, and Discord presence",
+    icon: Sliders,
+  },
+  {
+    value: "settings-appearance",
+    label: "Appearance",
+    description: "Themes, colors, and interface typography",
+    icon: Palette,
+  },
+  {
+    value: "settings-audio",
+    label: "Audio engine",
+    description: "Compute precision and high-register pitch",
+    icon: Activity,
+  },
+  {
+    value: "settings-storage",
+    label: "Storage",
+    description: "Models directory and temporary files",
+    icon: HardDrive,
+  },
+  {
+    value: "settings-bridge",
+    label: "Bridge Mode",
+    description: "Access Applio from other devices",
+    icon: Smartphone,
+  },
+  {
+    value: "settings-integrations",
+    label: "API & Privacy",
+    description: "Local API keys, privacy, and diagnostics",
+    icon: ShieldCheck,
+  },
+  {
+    value: "settings-updates",
+    label: "Updates",
+    description: "Current version and official releases",
+    icon: RefreshCw,
+  },
+  {
+    value: "settings-application",
+    label: "Application",
+    description: "Restart backend API or exit Applio",
+    icon: Power,
+  },
 ] as const;
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["value"];
 const PANEL_CLASS = "card-stack rounded-xl";
@@ -650,7 +697,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="w-full max-w-[1280px] mx-auto page-stack">
+    <div className="w-full max-w-[1440px] mx-auto page-stack">
       <PageHeader title={pageTitle} description={pageDescription}>
         {(saving || saved) && (
           <span
@@ -669,651 +716,792 @@ export default function SettingsPage() {
         <Badge variant="neutral">{displayVersion(localVer || ver?.local || cfg.version)}</Badge>
       </PageHeader>
 
-      <div className="flex flex-wrap items-center">
-        <SegmentedControl
-          value={activeSection}
-          onChange={setActiveSection}
-          ariaLabel={t("Settings sections")}
-          tabPanels
-          options={SETTINGS_SECTIONS.map((section) => ({ ...section, label: t(section.label) }))}
-        />
-      </div>
-
       {error && (
         <Alert variant="error" onDismiss={() => setError("")}>
           {error}
         </Alert>
       )}
 
-      <section
-        id="panel-settings-general"
-        role="tabpanel"
-        aria-labelledby="tab-settings-general"
-        hidden={activeSection !== "settings-general"}
-        className={PANEL_CLASS}
-      >
-        {activeSection === "settings-general" && (
-          <Card>
-            <CardHeader
-              icon={<Sliders size={18} />}
-              title={t("General Preferences")}
-              description={t("Configure search filter visibility, Discord Rich Presence, and UI locale.")}
-            />
-
-            <div className={CONTROL_GRID}>
-              <ToggleField
-                id="settings-filter-checkbox"
-                className={INSET_CONTROL}
-                label={t("Model & index filter box")}
-                checked={!!cfg.model_index_filter}
-                onChange={(v) => {
-                  set(["model_index_filter"], v);
-                  save({ model_index_filter: v });
-                }}
-                description={t(SETTING_HELP.filterBox)}
-              />
-
-              <ToggleField
-                id="settings-discord-checkbox"
-                className={INSET_CONTROL}
-                label={t("Discord Rich Presence")}
-                checked={!!cfg.discord_presence}
-                badge={
-                  presenceRunning !== null && (
-                    <span className="text-xs text-[var(--muted)]" role="status">
-                      ({presenceRunning ? t("running") : t("stopped")})
-                    </span>
-                  )
-                }
-                onChange={(v) => {
-                  set(["discord_presence"], v);
-                  save({ discord_presence: v });
-                }}
-                description={t(SETTING_HELP.discord)}
-              />
-
-              <FormField label={t("Interface Language")} htmlFor="settings-lang">
-                <CustomSelect
-                  id="settings-lang"
-                  value={cfg.lang?.override ? cfg.lang.selected_lang : ""}
-                  searchable
-                  searchPlaceholder={t("Search languages…")}
-                  onChange={(e) => {
-                    const nextLang = !e.target.value
-                      ? { override: false, selected_lang: cfg.lang?.selected_lang || "en_US" }
-                      : { override: true, selected_lang: e.target.value };
-                    setCfg({ ...cfg, lang: nextLang });
-                    save({ lang: nextLang });
-                  }}
-                  description={t(SETTING_HELP.language)}
+      <div className="grid grid-cols-1 lg:grid-cols-[272px_minmax(0,1fr)] gap-5 lg:gap-6 items-start">
+        {/* Persistent vertical settings menu on the left */}
+        <nav
+          aria-label={t("Settings sections")}
+          className="lg:sticky lg:top-2 rounded-xl border border-[var(--border)] bg-[var(--surface)]/80 p-1.5"
+        >
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1"
+          >
+            {SETTINGS_SECTIONS.map((section) => {
+              const Icon = section.icon;
+              const isActive = activeSection === section.value;
+              return (
+                <button
+                  key={section.value}
+                  id={`tab-${section.value}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-controls={`panel-${section.value}`}
+                  onClick={() => setActiveSection(section.value)}
+                  className={`w-full text-left flex items-start gap-2.5 px-3 py-2.5 rounded-lg border transition-colors whitespace-normal justify-start ${
+                    isActive
+                      ? "bg-[var(--accent-soft)] border-[color-mix(in_srgb,var(--accent)_24%,var(--border))] text-[var(--heading)]"
+                      : "bg-transparent border-transparent text-[var(--muted)] hover:text-[var(--heading)] hover:bg-[var(--input-bg)]"
+                  }`}
                 >
-                  <option value="">{t("Language automatically detected…")}</option>
-                  {langs.map((l) => (
-                    <option key={l.code} value={l.code}>
-                      {l.name} ({l.code})
-                    </option>
-                  ))}
-                </CustomSelect>
-              </FormField>
-            </div>
-          </Card>
-        )}
-      </section>
-
-      <section
-        id="panel-settings-appearance"
-        role="tabpanel"
-        aria-labelledby="tab-settings-appearance"
-        hidden={activeSection !== "settings-appearance"}
-        className={PANEL_CLASS}
-      >
-        {activeSection === "settings-appearance" && (
-          <Card>
-            <CardHeader
-              icon={<Palette size={18} />}
-              title={t("Appearance & Themes")}
-              description={t(
-                "Choose your visual palette and interface font. Clicking any theme immediately transforms the interface.",
-              )}
-            />
-
-            <fieldset
-              aria-label={t("Theme selection")}
-              className="grid grid-cols-2 gap-3 sm:grid-cols-4 min-w-0 border-0 p-0 m-0"
-            >
-              {allThemes.map((opt) => {
-                const isSelected = selectedThemeFile === opt.id;
-                return (
-                  <button
-                    key={opt.id || "default"}
-                    type="button"
-                    onClick={() => handleSelectTheme(opt.id)}
-                    className={`flex flex-col min-w-0 p-2.5 rounded-lg text-left transition-colors cursor-pointer !shadow-none ${
-                      isSelected
-                        ? "border border-[var(--accent)] !bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]"
-                        : "border border-[var(--border)] hover:border-[var(--accent)] !bg-[var(--input-bg)]"
-                    }`}
-                    aria-pressed={isSelected}
-                    title={`${t(opt.name)} — ${t(opt.subtitle)}`}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="w-full h-14 sm:h-16 rounded-md mb-2 p-1.5 flex gap-1.5 overflow-hidden border border-black/10"
-                      style={{ backgroundColor: opt.bg }}
-                    >
-                      <span
-                        className="w-1/4 rounded-md flex flex-col gap-1.5 p-1.5"
-                        style={{ backgroundColor: opt.surface }}
-                      >
-                        <span className="h-1 rounded-full w-3/4" style={{ backgroundColor: opt.accent }} />
-                        <span
-                          className="h-1 rounded-full w-full opacity-20"
-                          style={{ backgroundColor: opt.accent }}
-                        />
-                        <span
-                          className="h-1 rounded-full w-2/3 opacity-20"
-                          style={{ backgroundColor: opt.accent }}
-                        />
-                      </span>
-                      <span className="flex-1 flex flex-col gap-2 py-1">
-                        <span
-                          className="h-1.5 w-2/3 rounded-full opacity-70"
-                          style={{ backgroundColor: opt.accent }}
-                        />
-                        <span
-                          className="flex-1 rounded-md"
-                          style={{
-                            backgroundColor: opt.surface,
-                            border: `1px solid ${opt.border || opt.accent}`,
-                          }}
-                        />
-                        <span
-                          className="h-2 w-1/3 rounded-full self-end"
-                          style={{ backgroundColor: opt.accent }}
-                        />
-                      </span>
-                    </div>
-
-                    <div className="flex items-start justify-between gap-1 w-full">
-                      <span className="text-xs font-semibold text-[var(--heading)] min-w-0 [overflow-wrap:anywhere]">
-                        {t(opt.name)}
-                      </span>
-                      {isSelected && (
-                        <Check size={14} className="text-[var(--accent)] shrink-0" aria-hidden="true" />
-                      )}
-                    </div>
-                    <span className="text-[11px] text-[var(--muted)] mt-0.5 w-full [overflow-wrap:anywhere]">
-                      {t(opt.subtitle)}
-                    </span>
-                  </button>
-                );
-              })}
-            </fieldset>
-
-            <div className={CONTROL_GRID}>
-              <FormField label={t("Interface font")} htmlFor="theme-font">
-                <CustomSelect
-                  id="theme-font"
-                  value={selectedFontId}
-                  onValueChange={handleSelectFont}
-                  options={fontOptions.map((o) => ({
-                    value: o.id,
-                    label: o.id === "" ? t(o.label) : o.label,
-                  }))}
-                  description={t(SETTING_HELP.font)}
-                />
-              </FormField>
-              <p
-                className={`${INSET_CONTROL} min-w-0 m-0 text-[var(--text)] text-sm break-words self-center`}
-                style={
-                  selectedFontFamilies.length > 0 ? { fontFamily: fontCss(selectedFontFamilies) } : undefined
-                }
-              >
-                {t("The quick brown fox jumps over the lazy dog 0123456789")}
-              </p>
-            </div>
-          </Card>
-        )}
-      </section>
-
-      <section
-        id="panel-settings-audio"
-        role="tabpanel"
-        aria-labelledby="tab-settings-audio"
-        hidden={activeSection !== "settings-audio"}
-        className={PANEL_CLASS}
-      >
-        {activeSection === "settings-audio" && (
-          <>
-            <Card>
-              <CardHeader
-                icon={<Cpu size={18} />}
-                title={t("Training Engine")}
-                description={t(
-                  "Set default model author metadata and floating-point computation precision for training.",
-                )}
-              />
-
-              <div className={CONTROL_GRID}>
-                <FormField
-                  label={t("Model Author Name")}
-                  htmlFor="settings-model-author"
-                  description={t(SETTING_HELP.author)}
-                >
-                  <input
-                    id="settings-model-author"
-                    type="text"
-                    value={authorDraft ?? (cfg.model_author === "None" ? "" : cfg.model_author || "")}
-                    onChange={(event) => setAuthorDraft(event.target.value)}
-                    onBlur={async (event) => {
-                      const value = event.target.value;
-                      set(["model_author"], value || null);
-                      if (await save({ model_author: value || null })) {
-                        setAuthorDraft((current) => (current === value ? null : current));
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                    }}
-                    placeholder={t("None")}
-                    aria-describedby={`${"settings-model-author"}-desc`}
+                  <Icon
+                    size={15}
+                    aria-hidden="true"
+                    className={`mt-0.5 shrink-0 ${isActive ? "text-[var(--accent)]" : "text-[var(--muted)]"}`}
                   />
-                </FormField>
-                <FormField label={t("Precision")} htmlFor="settings-precision">
-                  <CustomSelect
-                    id="settings-precision"
-                    value={cfg.precision}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      set(["precision"], v);
-                      save({ precision: v });
-                    }}
-                    description={t(SETTING_HELP.precision)}
-                  >
-                    {["fp32", "fp16", "bf16"].map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </CustomSelect>
-                </FormField>
-              </div>
-            </Card>
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block text-[13px] font-medium leading-snug text-current">
+                      {t(section.label)}
+                    </span>
+                    <span className="block text-[11px] font-normal leading-snug text-[var(--muted)]">
+                      {t(section.description)}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
 
-            <Card>
-              <CardHeader
-                icon={<Activity size={18} />}
-                title={t("RMVPE High Register")}
-                description={t(
-                  "Adjust pitch detection algorithm behavior and frequency ceiling for higher vocal registers.",
-                )}
-              />
-
-              <div className="space-y-4">
-                <ToggleField
-                  id="settings-rmvpe-enabled"
-                  className={INSET_CONTROL}
-                  label={t("Enable High Register")}
-                  checked={!!cfg.rmvpe_high_register?.enabled}
-                  onChange={(v) => {
-                    const next = {
-                      enabled: v,
-                      mode: cfg.rmvpe_high_register?.mode || "true_pitch",
-                      f0_ceil: cfg.rmvpe_high_register?.f0_ceil || 1250,
-                    };
-                    set(["rmvpe_high_register"], next);
-                    save({ rmvpe_high_register: next });
-                  }}
-                  description={t(SETTING_HELP.highRegister)}
+        {/* Active settings panel on the right */}
+        <div className="min-w-0">
+          <section
+            id="panel-settings-general"
+            role="tabpanel"
+            aria-labelledby="tab-settings-general"
+            hidden={activeSection !== "settings-general"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-general" && (
+              <Card>
+                <CardHeader
+                  icon={<Sliders size={18} />}
+                  title={t("General Preferences")}
+                  description={t("Configure search filter visibility, Discord Rich Presence, and UI locale.")}
                 />
 
                 <div className={CONTROL_GRID}>
-                  <FormField label={t("Mode")} htmlFor="settings-rmvpe-mode">
+                  <ToggleField
+                    id="settings-filter-checkbox"
+                    className={INSET_CONTROL}
+                    label={t("Model & index filter box")}
+                    checked={!!cfg.model_index_filter}
+                    onChange={(v) => {
+                      set(["model_index_filter"], v);
+                      save({ model_index_filter: v });
+                    }}
+                    description={t(SETTING_HELP.filterBox)}
+                  />
+
+                  <ToggleField
+                    id="settings-discord-checkbox"
+                    className={INSET_CONTROL}
+                    label={t("Discord Rich Presence")}
+                    checked={!!cfg.discord_presence}
+                    badge={
+                      presenceRunning !== null && (
+                        <span className="text-xs text-[var(--muted)]" role="status">
+                          ({presenceRunning ? t("running") : t("stopped")})
+                        </span>
+                      )
+                    }
+                    onChange={(v) => {
+                      set(["discord_presence"], v);
+                      save({ discord_presence: v });
+                    }}
+                    description={t(SETTING_HELP.discord)}
+                  />
+
+                  <FormField label={t("Interface Language")} htmlFor="settings-lang">
                     <CustomSelect
-                      id="settings-rmvpe-mode"
-                      value={cfg.rmvpe_high_register?.mode}
+                      id="settings-lang"
+                      value={cfg.lang?.override ? cfg.lang.selected_lang : ""}
+                      searchable
+                      searchPlaceholder={t("Search languages…")}
                       onChange={(e) => {
-                        const v = e.target.value;
+                        const nextLang = !e.target.value
+                          ? { override: false, selected_lang: cfg.lang?.selected_lang || "en_US" }
+                          : { override: true, selected_lang: e.target.value };
+                        setCfg({ ...cfg, lang: nextLang });
+                        save({ lang: nextLang });
+                      }}
+                      description={t(SETTING_HELP.language)}
+                    >
+                      <option value="">{t("Language automatically detected…")}</option>
+                      {langs.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.name} ({l.code})
+                        </option>
+                      ))}
+                    </CustomSelect>
+                  </FormField>
+                </div>
+              </Card>
+            )}
+          </section>
+
+          <section
+            id="panel-settings-appearance"
+            role="tabpanel"
+            aria-labelledby="tab-settings-appearance"
+            hidden={activeSection !== "settings-appearance"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-appearance" && (
+              <Card>
+                <CardHeader
+                  icon={<Palette size={18} />}
+                  title={t("Appearance & Themes")}
+                  description={t(
+                    "Choose your visual palette and interface font. Clicking any theme immediately transforms the interface.",
+                  )}
+                />
+
+                <fieldset
+                  aria-label={t("Theme selection")}
+                  className="grid grid-cols-2 gap-3 sm:grid-cols-4 min-w-0 border-0 p-0 m-0"
+                >
+                  {allThemes.map((opt) => {
+                    const isSelected = selectedThemeFile === opt.id;
+                    return (
+                      <button
+                        key={opt.id || "default"}
+                        type="button"
+                        onClick={() => handleSelectTheme(opt.id)}
+                        className={`flex flex-col min-w-0 p-2.5 rounded-lg text-left transition-colors cursor-pointer !shadow-none ${
+                          isSelected
+                            ? "border border-[var(--accent)] !bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]"
+                            : "border border-[var(--border)] hover:border-[var(--accent)] !bg-[var(--input-bg)]"
+                        }`}
+                        aria-pressed={isSelected}
+                        title={`${t(opt.name)} — ${t(opt.subtitle)}`}
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="w-full h-14 sm:h-16 rounded-md mb-2 p-1.5 flex gap-1.5 overflow-hidden border border-black/10"
+                          style={{ backgroundColor: opt.bg }}
+                        >
+                          <span
+                            className="w-1/4 rounded-md flex flex-col gap-1.5 p-1.5"
+                            style={{ backgroundColor: opt.surface }}
+                          >
+                            <span
+                              className="h-1 rounded-full w-3/4"
+                              style={{ backgroundColor: opt.accent }}
+                            />
+                            <span
+                              className="h-1 rounded-full w-full opacity-20"
+                              style={{ backgroundColor: opt.accent }}
+                            />
+                            <span
+                              className="h-1 rounded-full w-2/3 opacity-20"
+                              style={{ backgroundColor: opt.accent }}
+                            />
+                          </span>
+                          <span className="flex-1 flex flex-col gap-2 py-1">
+                            <span
+                              className="h-1.5 w-2/3 rounded-full opacity-70"
+                              style={{ backgroundColor: opt.accent }}
+                            />
+                            <span
+                              className="flex-1 rounded-md"
+                              style={{
+                                backgroundColor: opt.surface,
+                                border: `1px solid ${opt.border || opt.accent}`,
+                              }}
+                            />
+                            <span
+                              className="h-2 w-1/3 rounded-full self-end"
+                              style={{ backgroundColor: opt.accent }}
+                            />
+                          </span>
+                        </div>
+
+                        <div className="flex items-start justify-between gap-1 w-full">
+                          <span className="text-xs font-semibold text-[var(--heading)] min-w-0 [overflow-wrap:anywhere]">
+                            {t(opt.name)}
+                          </span>
+                          {isSelected && (
+                            <Check size={14} className="text-[var(--accent)] shrink-0" aria-hidden="true" />
+                          )}
+                        </div>
+                        <span className="text-[11px] text-[var(--muted)] mt-0.5 w-full [overflow-wrap:anywhere]">
+                          {t(opt.subtitle)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </fieldset>
+
+                <div className={CONTROL_GRID}>
+                  <FormField label={t("Interface font")} htmlFor="theme-font">
+                    <CustomSelect
+                      id="theme-font"
+                      value={selectedFontId}
+                      onValueChange={handleSelectFont}
+                      options={fontOptions.map((o) => ({
+                        value: o.id,
+                        label: o.id === "" ? t(o.label) : o.label,
+                      }))}
+                      description={t(SETTING_HELP.font)}
+                    />
+                  </FormField>
+                  <p
+                    className={`${INSET_CONTROL} min-w-0 m-0 text-[var(--text)] text-sm break-words self-center`}
+                    style={
+                      selectedFontFamilies.length > 0
+                        ? { fontFamily: fontCss(selectedFontFamilies) }
+                        : undefined
+                    }
+                  >
+                    {t("The quick brown fox jumps over the lazy dog 0123456789")}
+                  </p>
+                </div>
+              </Card>
+            )}
+          </section>
+
+          <section
+            id="panel-settings-audio"
+            role="tabpanel"
+            aria-labelledby="tab-settings-audio"
+            hidden={activeSection !== "settings-audio"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-audio" && (
+              <>
+                <Card>
+                  <CardHeader
+                    icon={<Cpu size={18} />}
+                    title={t("Training Engine")}
+                    description={t(
+                      "Set default model author metadata and floating-point computation precision for training.",
+                    )}
+                  />
+
+                  <div className={CONTROL_GRID}>
+                    <FormField
+                      label={t("Model Author Name")}
+                      htmlFor="settings-model-author"
+                      description={t(SETTING_HELP.author)}
+                    >
+                      <input
+                        id="settings-model-author"
+                        type="text"
+                        value={authorDraft ?? (cfg.model_author === "None" ? "" : cfg.model_author || "")}
+                        onChange={(event) => setAuthorDraft(event.target.value)}
+                        onBlur={async (event) => {
+                          const value = event.target.value;
+                          set(["model_author"], value || null);
+                          if (await save({ model_author: value || null })) {
+                            setAuthorDraft((current) => (current === value ? null : current));
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                        }}
+                        placeholder={t("None")}
+                        aria-describedby={`${"settings-model-author"}-desc`}
+                      />
+                    </FormField>
+                    <FormField label={t("Precision")} htmlFor="settings-precision">
+                      <CustomSelect
+                        id="settings-precision"
+                        value={cfg.precision}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          set(["precision"], v);
+                          save({ precision: v });
+                        }}
+                        description={t(SETTING_HELP.precision)}
+                      >
+                        {["fp32", "fp16", "bf16"].map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </CustomSelect>
+                    </FormField>
+                  </div>
+                </Card>
+
+                <Card>
+                  <CardHeader
+                    icon={<Activity size={18} />}
+                    title={t("RMVPE High Register")}
+                    description={t(
+                      "Adjust pitch detection algorithm behavior and frequency ceiling for higher vocal registers.",
+                    )}
+                  />
+
+                  <div className="space-y-4">
+                    <ToggleField
+                      id="settings-rmvpe-enabled"
+                      className={INSET_CONTROL}
+                      label={t("Enable High Register")}
+                      checked={!!cfg.rmvpe_high_register?.enabled}
+                      onChange={(v) => {
                         const next = {
-                          enabled: !!cfg.rmvpe_high_register?.enabled,
-                          mode: v,
+                          enabled: v,
+                          mode: cfg.rmvpe_high_register?.mode || "true_pitch",
                           f0_ceil: cfg.rmvpe_high_register?.f0_ceil || 1250,
                         };
                         set(["rmvpe_high_register"], next);
                         save({ rmvpe_high_register: next });
                       }}
-                      description={t(SETTING_HELP.highMode)}
-                    >
-                      <option value="true_pitch">true_pitch</option>
-                      <option value="fold">fold</option>
-                    </CustomSelect>
-                  </FormField>
-                  <div>
-                    <SliderField
-                      id="settings-rmvpe-ceil"
-                      label={t("F0 ceiling")}
-                      value={cfg.rmvpe_high_register?.f0_ceil || 1250}
-                      min={1000}
-                      max={2000}
-                      step={10}
-                      unit="Hz"
-                      onChange={(v) => {
-                        const next = {
-                          enabled: !!cfg.rmvpe_high_register?.enabled,
-                          mode: cfg.rmvpe_high_register?.mode || "true_pitch",
-                          f0_ceil: v,
-                        };
-                        set(["rmvpe_high_register"], next);
-                        save({ rmvpe_high_register: next });
-                      }}
-                      description={t(SETTING_HELP.ceiling)}
+                      description={t(SETTING_HELP.highRegister)}
                     />
-                  </div>
-                </div>
-              </div>
-            </Card>
-          </>
-        )}
-      </section>
 
-      <section
-        id="panel-settings-storage"
-        role="tabpanel"
-        aria-labelledby="tab-settings-storage"
-        hidden={activeSection !== "settings-storage"}
-        className="card-grid grid grid-cols-1 lg:grid-cols-2 rounded-xl"
-      >
-        {activeSection === "settings-storage" && (
-          <>
-            <Card className="min-w-0">
-              <CardHeader
-                icon={<FolderOpen size={18} />}
-                title={t("Training Data Folder")}
-                description={<span id="settings-logs-dir-description">{t(SETTING_HELP.storage)}</span>}
-              />
-              <div className="grid gap-3">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <input
-                    id="settings-logs-dir"
-                    type="text"
-                    value={logsDirInput ?? ""}
-                    onChange={(e) => setLogsDirInput(e.target.value)}
-                    placeholder={defaultLogsDir}
-                    readOnly={canPickFolder}
-                    className="min-w-0 flex-1"
-                    disabled={savingLogsDir || pickingFolder}
-                    aria-label={t("Training Data Folder")}
-                    aria-describedby="settings-logs-dir-description settings-logs-dir-help"
+                    <div className={CONTROL_GRID}>
+                      <FormField label={t("Mode")} htmlFor="settings-rmvpe-mode">
+                        <CustomSelect
+                          id="settings-rmvpe-mode"
+                          value={cfg.rmvpe_high_register?.mode}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            const next = {
+                              enabled: !!cfg.rmvpe_high_register?.enabled,
+                              mode: v,
+                              f0_ceil: cfg.rmvpe_high_register?.f0_ceil || 1250,
+                            };
+                            set(["rmvpe_high_register"], next);
+                            save({ rmvpe_high_register: next });
+                          }}
+                          description={t(SETTING_HELP.highMode)}
+                        >
+                          <option value="true_pitch">true_pitch</option>
+                          <option value="fold">fold</option>
+                        </CustomSelect>
+                      </FormField>
+                      <div>
+                        <SliderField
+                          id="settings-rmvpe-ceil"
+                          label={t("F0 ceiling")}
+                          value={cfg.rmvpe_high_register?.f0_ceil || 1250}
+                          min={1000}
+                          max={2000}
+                          step={10}
+                          unit="Hz"
+                          onChange={(v) => {
+                            const next = {
+                              enabled: !!cfg.rmvpe_high_register?.enabled,
+                              mode: cfg.rmvpe_high_register?.mode || "true_pitch",
+                              f0_ceil: v,
+                            };
+                            set(["rmvpe_high_register"], next);
+                            save({ rmvpe_high_register: next });
+                          }}
+                          description={t(SETTING_HELP.ceiling)}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </Card>
+              </>
+            )}
+          </section>
+
+          <section
+            id="panel-settings-storage"
+            role="tabpanel"
+            aria-labelledby="tab-settings-storage"
+            hidden={activeSection !== "settings-storage"}
+            className="card-grid grid grid-cols-1 lg:grid-cols-2 rounded-xl"
+          >
+            {activeSection === "settings-storage" && (
+              <>
+                <Card className="min-w-0">
+                  <CardHeader
+                    icon={<FolderOpen size={18} />}
+                    title={t("Training Data Folder")}
+                    description={<span id="settings-logs-dir-description">{t(SETTING_HELP.storage)}</span>}
                   />
-                  {canPickFolder && (
-                    <Button
-                      variant="ghost"
-                      icon={<FolderOpen size={14} />}
-                      onClick={chooseLogsFolder}
-                      disabled={savingLogsDir || pickingFolder}
-                    >
-                      {t("Choose Folder")}
-                    </Button>
-                  )}
-                </div>
-                <p id="settings-logs-dir-help" className="field-help m-0" role="status" aria-live="polite">
-                  {logsDirMessage ||
-                    ((cfg.logs_dir || defaultLogsDir) !== activeLogsDir
-                      ? t("Restart Applio to move your files.")
-                      : t("Files move automatically after restarting Applio."))}
-                </p>
-                <div className="action-row">
-                  <Button
-                    onClick={saveLogsDir}
-                    disabled={
-                      savingLogsDir || pickingFolder || (logsDirInput ?? "").trim() === (cfg.logs_dir || "")
-                    }
-                  >
-                    {savingLogsDir ? t("Saving…") : t("Save Folder")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={savingLogsDir || pickingFolder || !logsDirInput}
-                    onClick={() => {
-                      setLogsDirInput("");
-                      setLogsDirMessage("");
-                    }}
-                  >
-                    {t("Use Default")}
-                  </Button>
-                </div>
-              </div>
-            </Card>
-
-            <Card className="min-w-0">
-              <CardHeader
-                icon={<HardDrive size={18} />}
-                title={t("Disk & Cache Storage")}
-                description={t(
-                  "Inspect uploaded inputs and temporary outputs, and clear cached files to free disk space.",
-                )}
-                action={
-                  <Button
-                    variant="ghost"
-                    onClick={fetchStorage}
-                    disabled={storageLoading || cleaning}
-                    icon={<RefreshCw size={13} className={storageLoading ? "animate-spin" : ""} />}
-                  >
-                    {t("Refresh")}
-                  </Button>
-                }
-              />
-              {storageError && <Alert variant="error">{storageError}</Alert>}
-              {storageStats ? (
-                <>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <p className="field-help m-0">{t("Storage used")}</p>
-                    <p className="text-xl font-semibold tabular-nums text-[var(--heading)] m-0">
-                      {(storageStats.totalBytes / (1024 * 1024)).toFixed(1)}{" "}
-                      <span className="text-sm text-[var(--muted)]">MB</span>
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <StatTile
-                      label={t("uploads")}
-                      value={`${(storageStats.uploadsBytes / (1024 * 1024)).toFixed(1)} MB`}
-                      subtext={`${storageStats.uploadsCount} ${t("temporary files")}`}
-                    />
-                    <StatTile
-                      label={t("temporary outputs")}
-                      value={`${(storageStats.outputsBytes / (1024 * 1024)).toFixed(1)} MB`}
-                      subtext={`${storageStats.outputsCount} ${t("temporary files")}`}
-                    />
-                  </div>
-                </>
-              ) : (
-                !storageError && (
-                  <p role="status" className="field-help m-0">
-                    {t("Calculating disk usage…")}
-                  </p>
-                )
-              )}
-              {cleanMsg && (
-                <p className="text-xs text-emerald-400 m-0" role="status">
-                  {cleanMsg}
-                </p>
-              )}
-              <Button
-                variant="danger"
-                onClick={handleCleanStorage}
-                disabled={cleaning || storageLoading || !storageStats || storageStats.totalFiles === 0}
-                icon={<Trash2 size={14} />}
-              >
-                {cleaning ? t("Cleaning…") : t("Clean Temporary Files")}
-              </Button>
-            </Card>
-          </>
-        )}
-      </section>
-
-      <section
-        id="panel-settings-updates"
-        role="tabpanel"
-        aria-labelledby="tab-settings-updates"
-        hidden={activeSection !== "settings-updates"}
-        className={PANEL_CLASS}
-      >
-        {activeSection === "settings-updates" && (
-          <Card>
-            <CardHeader
-              icon={<RefreshCw size={18} />}
-              title={t("Version & Updates")}
-              description={t("Check for official Applio updates and apply package releases.")}
-              action={
-                <>
-                  {(updaterState?.status === "available" ||
-                    ((!updaterState || updaterState.status === "dev-mode") && ver?.status === "behind")) && (
-                    <Button onClick={() => window.dispatchEvent(new Event("applio:show-update"))}>
-                      {t("Update")}
-                    </Button>
-                  )}
-                  {updaterState?.status === "downloaded" && (
-                    <Button onClick={installUpdate} loading={installingUpdate} icon={<RefreshCw size={14} />}>
-                      {t("Restart and Update")}
-                    </Button>
-                  )}
-
-                  <Button
-                    variant="ghost"
-                    onClick={checkVersion}
-                    disabled={
-                      installingUpdate ||
-                      updaterState?.status === "checking" ||
-                      updaterState?.status === "downloading"
-                    }
-                    icon={
-                      <RefreshCw
-                        size={14}
-                        className={updaterState?.status === "checking" ? "animate-spin" : undefined}
+                  <div className="grid gap-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        id="settings-logs-dir"
+                        type="text"
+                        value={logsDirInput ?? ""}
+                        onChange={(e) => setLogsDirInput(e.target.value)}
+                        placeholder={defaultLogsDir}
+                        readOnly={canPickFolder}
+                        className="min-w-0 flex-1"
+                        disabled={savingLogsDir || pickingFolder}
+                        aria-label={t("Training Data Folder")}
+                        aria-describedby="settings-logs-dir-description settings-logs-dir-help"
                       />
-                    }
-                  >
-                    {updaterState?.status === "checking" ? t("Checking…") : t("Check for Updates")}
-                  </Button>
-                </>
-              }
-            />
-
-            {/* Status display section */}
-            <div className="space-y-3 pt-0.5">
-              {updaterState && updaterState.status === "downloading" && (
-                <div className="max-w-md space-y-1.5">
-                  <div className="flex justify-between text-xs text-neutral-400 tabular-nums">
-                    <span>{t("Downloading update…")}</span>
+                      {canPickFolder && (
+                        <Button
+                          variant="ghost"
+                          icon={<FolderOpen size={14} />}
+                          onClick={chooseLogsFolder}
+                          disabled={savingLogsDir || pickingFolder}
+                        >
+                          {t("Choose Folder")}
+                        </Button>
+                      )}
+                    </div>
+                    <p
+                      id="settings-logs-dir-help"
+                      className="field-help m-0"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {logsDirMessage ||
+                        ((cfg.logs_dir || defaultLogsDir) !== activeLogsDir
+                          ? t("Restart Applio to move your files.")
+                          : t("Files move automatically after restarting Applio."))}
+                    </p>
+                    <div className="action-row">
+                      <Button
+                        onClick={saveLogsDir}
+                        disabled={
+                          savingLogsDir ||
+                          pickingFolder ||
+                          (logsDirInput ?? "").trim() === (cfg.logs_dir || "")
+                        }
+                      >
+                        {savingLogsDir ? t("Saving…") : t("Save Folder")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        disabled={savingLogsDir || pickingFolder || !logsDirInput}
+                        onClick={() => {
+                          setLogsDirInput("");
+                          setLogsDirMessage("");
+                        }}
+                      >
+                        {t("Use Default")}
+                      </Button>
+                    </div>
                   </div>
-                  <ProgressBar
-                    progress={updaterState.percent}
-                    label={t("Downloading update…")}
-                    activity={t("Downloading update…")}
+                </Card>
+
+                <Card className="min-w-0">
+                  <CardHeader
+                    icon={<HardDrive size={18} />}
+                    title={t("Disk & Cache Storage")}
+                    description={t(
+                      "Inspect uploaded inputs and temporary outputs, and clear cached files to free disk space.",
+                    )}
+                    action={
+                      <Button
+                        variant="ghost"
+                        onClick={fetchStorage}
+                        disabled={storageLoading || cleaning}
+                        icon={<RefreshCw size={13} className={storageLoading ? "animate-spin" : ""} />}
+                      >
+                        {t("Refresh")}
+                      </Button>
+                    }
                   />
-                </div>
-              )}
-
-              {updaterState?.status === "available" && (
-                <p className="text-xs text-neutral-300 m-0" role="status" aria-live="polite">
-                  {t("Update available:")} {displayVersion(updaterState.version)}
-                  {t(". Ready to download.")}
-                </p>
-              )}
-
-              {updaterState?.status === "not-available" && (
-                <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
-                  {t("Applio is up to date")} ({displayVersion(updaterState.version || cfg.version)})
-                </p>
-              )}
-
-              {updaterState?.status === "error" && (
-                <p className="text-xs text-neutral-300 m-0" role="status" aria-live="polite">
-                  {updaterState.message}
-                </p>
-              )}
-
-              {(updaterState?.version || ver?.latest) && (
-                <ReleaseChanges
-                  local={localVer || ver?.local || String(cfg.version || "")}
-                  latest={updaterState?.version || ver?.latest || ""}
-                  notes={updaterState?.releaseNotes || ver?.releaseNotes}
-                />
-              )}
-
-              {ver && (!updaterState || updaterState.status === "dev-mode") && (
-                <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
-                  {ver.error ||
-                    `${displayVersion(ver.latest)} — ${
-                      ver.status === "up-to-date"
-                        ? t("Up to date")
-                        : ver.status === "behind"
-                          ? t("Update available")
-                          : ver.status === "ahead"
-                            ? t("Ahead of release")
-                            : ver.status
-                              ? t(ver.status)
-                              : ""
-                    }`}
-                </p>
-              )}
-
-              {!updaterState && !ver && (
-                <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
-                  {t("Checking for updates…")}
-                </p>
-              )}
-            </div>
-          </Card>
-        )}
-      </section>
-
-      <section
-        id="panel-settings-application"
-        role="tabpanel"
-        aria-labelledby="tab-settings-application"
-        hidden={activeSection !== "settings-application"}
-        className={PANEL_CLASS}
-      >
-        {activeSection === "settings-application" && (
-          <>
-            <Card>
-              <CardHeader
-                icon={<Power size={18} />}
-                title={t("Restart API")}
-                description={t("Restarts the backend API service to apply system changes.")}
-                action={
-                  <Button variant="ghost" onClick={restartApi} loading={restarting} disabled={quitting}>
-                    {restarting ? t("Restarting…") : t("Restart API")}
+                  {storageError && <Alert variant="error">{storageError}</Alert>}
+                  {storageStats ? (
+                    <>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <p className="field-help m-0">{t("Storage used")}</p>
+                        <p className="text-xl font-semibold tabular-nums text-[var(--heading)] m-0">
+                          {(storageStats.totalBytes / (1024 * 1024)).toFixed(1)}{" "}
+                          <span className="text-sm text-[var(--muted)]">MB</span>
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <StatTile
+                          label={t("uploads")}
+                          value={`${(storageStats.uploadsBytes / (1024 * 1024)).toFixed(1)} MB`}
+                          subtext={`${storageStats.uploadsCount} ${t("temporary files")}`}
+                        />
+                        <StatTile
+                          label={t("temporary outputs")}
+                          value={`${(storageStats.outputsBytes / (1024 * 1024)).toFixed(1)} MB`}
+                          subtext={`${storageStats.outputsCount} ${t("temporary files")}`}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    !storageError && (
+                      <p role="status" className="field-help m-0">
+                        {t("Calculating disk usage…")}
+                      </p>
+                    )
+                  )}
+                  {cleanMsg && (
+                    <p className="text-xs text-emerald-400 m-0" role="status">
+                      {cleanMsg}
+                    </p>
+                  )}
+                  <Button
+                    variant="danger"
+                    onClick={handleCleanStorage}
+                    disabled={cleaning || storageLoading || !storageStats || storageStats.totalFiles === 0}
+                    icon={<Trash2 size={14} />}
+                  >
+                    {cleaning ? t("Cleaning…") : t("Clean Temporary Files")}
                   </Button>
-                }
-              />
-              {restartMsg && (
-                <p className="field-help m-0" role="status">
-                  {restartMsg}
-                </p>
-              )}
-            </Card>
+                </Card>
+              </>
+            )}
+          </section>
 
-            {canQuit && (
+          <section
+            id="panel-settings-bridge"
+            role="tabpanel"
+            aria-labelledby="tab-settings-bridge"
+            hidden={activeSection !== "settings-bridge"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-bridge" && <BridgeModeCard />}
+          </section>
+
+          <section
+            id="panel-settings-integrations"
+            role="tabpanel"
+            aria-labelledby="tab-settings-integrations"
+            hidden={activeSection !== "settings-integrations"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-integrations" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 card-grid">
+                <Card>
+                  <CardHeader
+                    icon={<Code2 size={18} />}
+                    title={t("API & Workflows")}
+                    description={t("Connect apps and automate audio workflows")}
+                  />
+                  <p className="field-help m-0">
+                    {t("Local root address for OpenAI-compatible and Applio API requests.")}
+                  </p>
+                  <div>
+                    <Button href="/api-access" variant="ghost" iconAfter={<ArrowRight size={14} />}>
+                      {t("Open API & Workflows")}
+                    </Button>
+                  </div>
+                </Card>
+
+                <Card>
+                  <CardHeader
+                    icon={<ShieldCheck size={18} />}
+                    title={t("Your data & privacy")}
+                    description={t("Understand your rights, local processing, and optional online features.")}
+                  />
+                  <p className="field-help m-0">
+                    {t(
+                      "Review how audio, models, and optional cloud features are handled locally on your device.",
+                    )}
+                  </p>
+                  <div>
+                    <Button href="/your-data" variant="ghost" iconAfter={<ArrowRight size={14} />}>
+                      {t("Open privacy guide")}
+                    </Button>
+                  </div>
+                </Card>
+
+                <Card>
+                  <CardHeader
+                    icon={<Activity size={18} />}
+                    title={t("System Diagnostics")}
+                    description={t("Runtime, hardware, and prerequisite readiness checks.")}
+                  />
+                  <div>
+                    <Button href="/?overview=1" variant="ghost" iconAfter={<ArrowRight size={14} />}>
+                      {t("Open diagnostics")}
+                    </Button>
+                  </div>
+                </Card>
+
+                <Card>
+                  <CardHeader
+                    icon={<Bug size={18} />}
+                    title={t("Report a Bug")}
+                    description={t("System diagnostics and issue reporting")}
+                  />
+                  <div>
+                    <Button href="/report" variant="ghost" iconAfter={<ArrowRight size={14} />}>
+                      {t("Report a Bug")}
+                    </Button>
+                  </div>
+                </Card>
+              </div>
+            )}
+          </section>
+
+          <section
+            id="panel-settings-updates"
+            role="tabpanel"
+            aria-labelledby="tab-settings-updates"
+            hidden={activeSection !== "settings-updates"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-updates" && (
               <Card>
                 <CardHeader
-                  icon={<LogOut size={18} />}
-                  title={t("Quit Applio")}
-                  description={t(
-                    "Closing the window keeps Applio running in the system tray. Choose Quit Applio to exit completely.",
-                  )}
+                  icon={<RefreshCw size={18} />}
+                  title={t("Version & Updates")}
+                  description={t("Check for official Applio updates and apply package releases.")}
                   action={
-                    <Button variant="ghost" onClick={quitApplio} loading={quitting} disabled={restarting}>
-                      {quitting ? t("Quitting Applio…") : t("Quit Applio")}
-                    </Button>
+                    <>
+                      {(updaterState?.status === "available" ||
+                        ((!updaterState || updaterState.status === "dev-mode") &&
+                          ver?.status === "behind")) && (
+                        <Button onClick={() => window.dispatchEvent(new Event("applio:show-update"))}>
+                          {t("Update")}
+                        </Button>
+                      )}
+                      {updaterState?.status === "downloaded" && (
+                        <Button
+                          onClick={installUpdate}
+                          loading={installingUpdate}
+                          icon={<RefreshCw size={14} />}
+                        >
+                          {t("Restart and Update")}
+                        </Button>
+                      )}
+
+                      <Button
+                        variant="ghost"
+                        onClick={checkVersion}
+                        disabled={
+                          installingUpdate ||
+                          updaterState?.status === "checking" ||
+                          updaterState?.status === "downloading"
+                        }
+                        icon={
+                          <RefreshCw
+                            size={14}
+                            className={updaterState?.status === "checking" ? "animate-spin" : undefined}
+                          />
+                        }
+                      >
+                        {updaterState?.status === "checking" ? t("Checking…") : t("Check for Updates")}
+                      </Button>
+                    </>
                   }
                 />
+
+                {/* Status display section */}
+                <div className="space-y-3 pt-0.5">
+                  {updaterState && updaterState.status === "downloading" && (
+                    <div className="max-w-md space-y-1.5">
+                      <div className="flex justify-between text-xs text-neutral-400 tabular-nums">
+                        <span>{t("Downloading update…")}</span>
+                      </div>
+                      <ProgressBar
+                        progress={updaterState.percent}
+                        label={t("Downloading update…")}
+                        activity={t("Downloading update…")}
+                      />
+                    </div>
+                  )}
+
+                  {updaterState?.status === "available" && (
+                    <p className="text-xs text-neutral-300 m-0" role="status" aria-live="polite">
+                      {t("Update available:")} {displayVersion(updaterState.version)}
+                      {t(". Ready to download.")}
+                    </p>
+                  )}
+
+                  {updaterState?.status === "not-available" && (
+                    <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
+                      {t("Applio is up to date")} ({displayVersion(updaterState.version || cfg.version)})
+                    </p>
+                  )}
+
+                  {updaterState?.status === "error" && (
+                    <p className="text-xs text-neutral-300 m-0" role="status" aria-live="polite">
+                      {updaterState.message}
+                    </p>
+                  )}
+
+                  {(updaterState?.version || ver?.latest) && (
+                    <ReleaseChanges
+                      local={localVer || ver?.local || String(cfg.version || "")}
+                      latest={updaterState?.version || ver?.latest || ""}
+                      notes={updaterState?.releaseNotes || ver?.releaseNotes}
+                    />
+                  )}
+
+                  {ver && (!updaterState || updaterState.status === "dev-mode") && (
+                    <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
+                      {ver.error ||
+                        `${displayVersion(ver.latest)} — ${
+                          ver.status === "up-to-date"
+                            ? t("Up to date")
+                            : ver.status === "behind"
+                              ? t("Update available")
+                              : ver.status === "ahead"
+                                ? t("Ahead of release")
+                                : ver.status
+                                  ? t(ver.status)
+                                  : ""
+                        }`}
+                    </p>
+                  )}
+
+                  {!updaterState && !ver && (
+                    <p className="text-xs text-neutral-400 m-0" role="status" aria-live="polite">
+                      {t("Checking for updates…")}
+                    </p>
+                  )}
+                </div>
               </Card>
             )}
-          </>
-        )}
-      </section>
+          </section>
+
+          <section
+            id="panel-settings-application"
+            role="tabpanel"
+            aria-labelledby="tab-settings-application"
+            hidden={activeSection !== "settings-application"}
+            className={PANEL_CLASS}
+          >
+            {activeSection === "settings-application" && (
+              <>
+                <Card>
+                  <CardHeader
+                    icon={<Power size={18} />}
+                    title={t("Restart API")}
+                    description={t("Restarts the backend API service to apply system changes.")}
+                    action={
+                      <Button variant="ghost" onClick={restartApi} loading={restarting} disabled={quitting}>
+                        {restarting ? t("Restarting…") : t("Restart API")}
+                      </Button>
+                    }
+                  />
+                  {restartMsg && (
+                    <p className="field-help m-0" role="status">
+                      {restartMsg}
+                    </p>
+                  )}
+                </Card>
+
+                {canQuit && (
+                  <Card>
+                    <CardHeader
+                      icon={<LogOut size={18} />}
+                      title={t("Quit Applio")}
+                      description={t(
+                        "Closing the window keeps Applio running in the system tray. Choose Quit Applio to exit completely.",
+                      )}
+                      action={
+                        <Button variant="ghost" onClick={quitApplio} loading={quitting} disabled={restarting}>
+                          {quitting ? t("Quitting Applio…") : t("Quit Applio")}
+                        </Button>
+                      }
+                    />
+                  </Card>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+      </div>
     </div>
   );
 }

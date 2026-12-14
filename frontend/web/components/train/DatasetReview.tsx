@@ -180,6 +180,11 @@ export default function DatasetReview({
     } else setPreviewId(clip.id);
   }
 
+  const [open, setOpen] = useState(Boolean(datasetPath.trim()));
+  useEffect(() => {
+    if (datasetPath.trim()) setOpen(true);
+  }, [datasetPath]);
+
   const visible = useMemo(() => {
     const search = query.toLowerCase();
     return (
@@ -199,8 +204,10 @@ export default function DatasetReview({
       <Disclosure
         icon={<ClipboardCheck size={18} />}
         title={t("Dataset quality review")}
-        onToggle={(open) => {
-          if (!open) audioRef.current?.pause();
+        open={open}
+        onToggle={(nextOpen) => {
+          setOpen(nextOpen);
+          if (!nextOpen) audioRef.current?.pause();
         }}
         description={t(
           "Review your recordings before training. Exclusions and repairs are saved into a new dataset; source files stay untouched.",

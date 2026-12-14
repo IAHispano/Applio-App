@@ -29,11 +29,11 @@ export default function PageHeader({
   const documentationHref = guide === false ? undefined : guideForPage(pathname);
   return (
     <header
-      className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-[var(--border)] pt-1 pb-3 sm:pt-2 sm:pb-4 ${className}`}
+      className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-[var(--border)] pb-3.5 ${className}`}
     >
-      <div className="min-w-0 basis-full sm:flex-1 sm:basis-72 space-y-2">
+      <div className="min-w-0 basis-full sm:flex-1 sm:basis-72 space-y-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="title text-[26px] sm:text-[32px] leading-tight text-[var(--heading)] m-0 wrap-anywhere">
+          <h1 className="title text-[22px] sm:text-[26px] leading-tight text-[var(--heading)] m-0 wrap-anywhere">
             {title}
           </h1>
           {status}
@@ -48,6 +48,7 @@ export default function PageHeader({
               href={documentationHref}
               target="_blank"
               variant="ghost"
+              className="app-button-compact"
               icon={<BookOpen size={14} aria-hidden="true" />}
             >
               {t("User guide")}

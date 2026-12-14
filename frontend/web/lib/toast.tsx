@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import DownloadPreview from "@/components/DownloadPreview";
 import Button from "@/components/ui/Button";
 import { translate, useI18n } from "@/lib/i18n";
+import { pushNotification } from "@/lib/notifications-store";
 
 export type ToastKind = "info" | "success" | "error";
 export interface ToastAction {
@@ -109,9 +110,20 @@ export function notifyDownload(filename: string | undefined, href: string, t = t
 
 export function toast(text: string, kind: ToastKind = "info", options: ToastOptions = {}): void {
   if (typeof window === "undefined") return;
+  const id = options.id || `toast-${nextId++}`;
+  if (typeof text === "string" && text.trim()) {
+    pushNotification({
+      id,
+      kind,
+      title: options.title,
+      text,
+      action: options.action,
+      secondaryAction: options.secondaryAction,
+    });
+  }
   window.dispatchEvent(
     new CustomEvent("applio:toast", {
-      detail: { ...options, text, kind, id: options.id || `toast-${nextId++}` },
+      detail: { ...options, text, kind, id },
     }),
   );
 }
@@ -231,7 +243,7 @@ export default function Toaster() {
       {downloadPreview && <DownloadPreview {...downloadPreview} onClose={() => setDownloadPreview(null)} />}
       <section
         aria-label={t("Notifications")}
-        className="fixed right-4 left-4 sm:left-auto bottom-[calc(6rem+env(safe-area-inset-bottom))] lg:bottom-4 z-50 flex flex-col gap-2 pointer-events-none w-auto sm:w-96 max-w-[calc(100vw-2rem)]"
+        className="fixed right-4 left-4 sm:left-auto bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:bottom-4 z-50 flex flex-col gap-2 pointer-events-none w-auto sm:w-96 max-w-[calc(100vw-2rem)]"
       >
         {items.map((item) => {
           const isError = item.kind === "error";

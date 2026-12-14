@@ -54,6 +54,8 @@ export interface CustomSelectProps {
   size?: "sm" | "md" | "lg";
   children?: React.ReactNode;
   description?: React.ReactNode;
+  /** Optional action shown inside the dropdown when the list itself is empty. */
+  emptyAction?: React.ReactNode;
   "aria-describedby"?: string;
   "aria-invalid"?: React.AriaAttributes["aria-invalid"];
   required?: boolean;
@@ -79,6 +81,7 @@ export default function CustomSelect({
   size = "md",
   children,
   description,
+  emptyAction,
   "aria-describedby": externalDescription,
   "aria-invalid": invalid,
   required,
@@ -556,9 +559,15 @@ export default function CustomSelect({
                   tabIndex={-1}
                   aria-selected="false"
                   aria-disabled="true"
-                  className="py-3 px-3.5 text-center text-xs text-[var(--muted)]"
+                  className="py-3.5 px-3.5 text-center text-xs text-[var(--muted)] space-y-2.5"
                 >
-                  {t("No matching options")}
+                  <p className="m-0">{t("No matching options")}</p>
+                  {!search.trim() && emptyAction && (
+                    // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: closes menu on empty action click
+                    <div onClick={dismiss} className="flex justify-center">
+                      {emptyAction}
+                    </div>
+                  )}
                 </div>
               ) : groupedMode ? (
                 <>
