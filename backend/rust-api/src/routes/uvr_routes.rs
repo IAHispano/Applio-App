@@ -737,6 +737,57 @@ async fn separation_result(data_root: &Path, output: &Path, data: &Value) -> Res
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn catalog_loads_bundled_code_and_uses_the_writable_model_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let code = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let data = root.path().join("data");
+        let stale_package = data.join("uvr");
+        std::fs::create_dir_all(&stale_package).unwrap();
+        std::fs::write(stale_package.join("__init__.py"), "").unwrap();
+        std::fs::write(
+            stale_package.join("models.py"),
+            "class UvrModel:\n    def to_dict(self):\n        return {}\nMODELS = [UvrModel()]\n",
+        )
+        .unwrap();
+
+        let model_dir = data.join("rvc/models/uvr/vr-vocals-bve");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        std::fs::write(model_dir.join("UVR-BVE-4B_SN-44100-1.pth"), b"weights").unwrap();
+
+        let backend = root.path().join("backend");
+        std::fs::create_dir_all(backend.join("rvc/configs")).unwrap();
+        std::fs::write(backend.join("rvc/configs/config.py"), "").unwrap();
+        let config = crate::ApiConfig {
+            code_root: code,
+            data_root: data,
+            config_dir: root.path().join("config"),
+        };
+        let mut environment = crate::app_runtime::Environment::new();
+        environment.insert("APPLIO_BACKEND_ROOT".into(), backend.into_os_string());
+        let runtime = crate::engine_runtime::EngineRuntime::with_environment(
+            &config,
+            Some(if cfg!(windows) { "python" } else { "python3" }.into()),
+            environment,
+        )
+        .unwrap();
+        let engine = NativeEngine::open(
+            runtime.clone(),
+            Arc::new(crate::engine::RuntimeReadiness::new(runtime, true)),
+        )
+        .unwrap();
+        let state = Arc::new(Uvr {
+            engine: engine.clone(),
+            catalog: MetadataCache::default(),
+        });
+        let Json(catalog) = models(State(state)).await.map_err(|error| error.1).unwrap();
+        assert_eq!(catalog["models"][0]["id"], "vr-vocals-bve");
+        assert_eq!(catalog["models"][0]["downloaded"], true);
+        assert_eq!(catalog["models"][0]["size"], 7);
+        assert_eq!(catalog["models"][1]["downloaded"], false);
+        engine.shutdown().await.unwrap();
+    }
+
     #[test]
     fn progress_stages_only_accept_known_separator_messages() {
         assert_eq!(

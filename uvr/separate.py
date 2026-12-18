@@ -9,9 +9,10 @@ import logging
 import os
 import sys
 
-now_dir = os.getcwd()
-if now_dir not in sys.path:
-    sys.path.insert(0, now_dir)
+# Load the UVR package beside this script even when an older copy is on the
+# Python path. The working directory stays the root for models and outputs.
+code_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, code_root)
 
 from uvr import models as catalog
 
