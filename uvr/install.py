@@ -57,9 +57,9 @@ def local_tag(version):
     return version.split("+", 1)[1] if "+" in version else ""
 
 
-def torchvision_matches(torch_version):
+def matches_backend(package, torch_version):
     try:
-        installed = metadata.version("torchvision")
+        installed = metadata.version(package)
     except metadata.PackageNotFoundError:
         return False
     return local_tag(installed) == local_tag(torch_version)
@@ -69,8 +69,8 @@ def ensure_dependencies():
     torch_version = metadata.version("torch")
     # onnx2torch imports torchvision, so a build for another torch runtime is a
     # hard failure rather than a package find_spec can vouch for.
-    if importlib.util.find_spec("torchvision") is not None and not torchvision_matches(
-        torch_version
+    if importlib.util.find_spec("torchvision") is not None and not matches_backend(
+        "torchvision", torch_version
     ):
         print("Removing torchvision built for a different torch runtime…", flush=True)
         subprocess.run(
@@ -78,13 +78,18 @@ def ensure_dependencies():
             check=True,
         )
         importlib.invalidate_caches()
-    if all(importlib.util.find_spec(name) is not None for name in MODULES):
+    audio_matches = matches_backend("torchaudio", torch_version)
+    if audio_matches and all(importlib.util.find_spec(name) is not None for name in MODULES):
         return
     local = local_tag(torch_version)
-    rocm = local.startswith("rocm")
+    rocm = sys.platform == "win32" and local.startswith("rocm")
     marker = rocm_marker() if rocm else {}
     root = Path(__file__).resolve().parent.parent
     requirements = (root / "requirements-uvr.txt").read_text(encoding="utf-8")
+    if local:
+        requirements = requirements.replace(
+            "torchaudio==2.11.0", f"torchaudio==2.11.0+{local}"
+        )
     vision = importlib.util.find_spec("torchvision") is not None
     if vision or rocm:
         # torchvision is paired with torch by its own metadata: keep the
@@ -105,6 +110,8 @@ def ensure_dependencies():
         )
     constraints = []
     for package in ("torch", "torchaudio", "numpy", "scipy", "librosa", "transformers"):
+        if package == "torchaudio" and not audio_matches:
+            continue
         try:
             constraints.append(f"{package}=={metadata.version(package)}")
         except metadata.PackageNotFoundError:
@@ -129,7 +136,7 @@ def ensure_dependencies():
                 ["--extra-index-url", f"https://download.pytorch.org/whl/{local}"]
             )
         print("Installing optional audio separation dependencies…", flush=True)
-        if rocm and not vision:
+        if rocm and (not vision or not audio_matches):
             target = marker.get("gfxTarget")
             if target:
                 package = f"torchvision[device-{target}]"
@@ -154,7 +161,8 @@ def ensure_dependencies():
                     str(constraints_file),
                     "--index-url",
                     marker.get("indexUrl") or ROCM_INDEX,
-                    package,
+                    f"{package}==0.26.0+{local}",
+                    f"torchaudio==2.11.0+{local}",
                 ],
                 check=True,
             )

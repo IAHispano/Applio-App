@@ -758,7 +758,7 @@ fn rocm_uv_command(
             "--default-index",
             index,
             package,
-            "torchaudio",
+            "torchaudio==2.11.0+rocm10.0.0",
         ],
     )?;
     // Extra indexes have priority over the default index and may carry CPU wheels.
@@ -833,7 +833,7 @@ async fn amd(
             .jobs
             .log(id, &format!("ROCm uninstall note: {error}"));
     }
-    let package = format!("torch[device-{target}]");
+    let package = format!("torch[device-{target}]==2.11.0");
     let installed = if let Some(uv) = uv {
         run(
             engine,
@@ -864,7 +864,7 @@ async fn amd(
                     "--index-url".into(),
                     index.clone(),
                     package,
-                    "torchaudio".into(),
+                    "torchaudio==2.11.0+rocm10.0.0".into(),
                 ],
             )?,
             token,
@@ -1027,21 +1027,30 @@ pub(crate) async fn install(
     .await
     .unwrap_or_default();
     let explicit_gfx = engine.runtime.env("APPLIO_ROCM_GFX");
-    let amd_gpu = hardware.use_rocm(explicit_gfx.as_ref().and_then(|v| v.to_str()));
+    let amd_gpu = hardware.use_rocm(explicit_gfx.as_ref().and_then(|v| v.to_str()))
+        || (cfg!(target_os = "linux")
+            && std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/kfd")
+                .is_ok());
     let (nvidia, driver) = if cfg!(target_os = "macos") || cfg!(windows) && amd_gpu {
         (Vec::new(), None)
     } else {
         nvidia(engine, token).await
     };
-    let cuda = engine
+    let backend = engine
         .runtime
         .env("APPLIO_TORCH_CUDA")
+        .or_else(|| engine.runtime.env("UV_TORCH_BACKEND"))
         .map(|value| value.to_string_lossy().into_owned());
-    let policy = gpu_runtime::torch_policy(platform(), amd_gpu, cuda.as_deref(), &nvidia, driver);
+    let policy =
+        gpu_runtime::torch_policy(platform(), amd_gpu, backend.as_deref(), &nvidia, driver);
+    let windows_rocm = policy == gpu_runtime::TorchPolicy::WindowsRocm;
     engine
         .jobs
         .log(id, &format!("Torch installation policy: {policy:?}"));
-    if cfg!(windows) && policy.amd {
+    if windows_rocm {
         msvc_tools(engine, id, token).await?;
     }
     let inspect="import importlib.metadata as m,json; print('APPLIO_JSON:'+json.dumps([(d.metadata.get('Name') or '').lower() for d in m.distributions() if (d.metadata.get('Name') or '').lower() in ('onnxruntime','onnxruntime-gpu','swift-f0') or (d.metadata.get('Name') or '').lower().startswith('amd-')]))";
@@ -1057,7 +1066,7 @@ pub(crate) async fn install(
         .as_array()
         .context("Invalid installed package list")?;
     if cfg!(windows)
-        && !policy.amd
+        && !windows_rocm
         && gpu_runtime::rocm_installed(&engine.runtime.data.join(".venv"))
     {
         engine.jobs.log(
@@ -1103,7 +1112,7 @@ pub(crate) async fn install(
         )
         .await?;
     }
-    let distribution = crate::setup_requirements::distribution(platform(), policy.amd);
+    let distribution = crate::setup_requirements::distribution(platform(), &policy);
     if installed
         .iter()
         .filter_map(Value::as_str)
@@ -1132,10 +1141,12 @@ pub(crate) async fn install(
     let resolved = crate::setup_requirements::resolve(&content, platform(), &policy)?;
     let effective = engine.runtime.data.join(".requirements-resolved.txt");
     tokio::fs::write(&effective, resolved).await?;
-    let index = policy
-        .cuda
-        .as_ref()
-        .map(|tag| format!("https://download.pytorch.org/whl/{tag}"));
+    let index = match &policy {
+        gpu_runtime::TorchPolicy::Wheel(tag) => {
+            Some(format!("https://download.pytorch.org/whl/{tag}"))
+        }
+        _ => None,
+    };
     if let Some(uv) = &uv {
         let mut args = vec![
             "pip".into(),
@@ -1193,7 +1204,7 @@ pub(crate) async fn install(
         )
         .await?;
     }
-    if policy.amd {
+    if windows_rocm {
         amd(engine, id, &python, uv.as_deref(), &hardware, token).await?;
     }
     engine.jobs.stage(id, "Downloading models…", None, None);
@@ -1369,7 +1380,7 @@ mod tests {
             Path::new("uv"),
             "python",
             "https://example.com/rocm/",
-            "torch[device-gfx1201]",
+            "torch[device-gfx1201]==2.11.0",
         )
         .unwrap();
         assert_eq!(
@@ -1382,8 +1393,8 @@ mod tests {
                 "python",
                 "--default-index",
                 "https://example.com/rocm/",
-                "torch[device-gfx1201]",
-                "torchaudio",
+                "torch[device-gfx1201]==2.11.0",
+                "torchaudio==2.11.0+rocm10.0.0",
             ]
             .map(OsString::from)
         );

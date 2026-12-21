@@ -33,8 +33,8 @@ fn flatten(path: &Path, ancestors: &mut HashSet<PathBuf>) -> Result<String> {
     ancestors.remove(&path);
     Ok(output.join("\n"))
 }
-pub fn distribution(platform: &str, amd: bool) -> &'static str {
-    if platform == "win32" && !amd {
+pub fn distribution(platform: &str, policy: &TorchPolicy) -> &'static str {
+    if platform == "win32" && matches!(policy, TorchPolicy::Wheel(tag) if tag.starts_with("cu")) {
         "onnxruntime-gpu"
     } else {
         "onnxruntime"
@@ -43,7 +43,7 @@ pub fn distribution(platform: &str, amd: bool) -> &'static str {
 pub fn resolve(content: &str, platform: &str, policy: &TorchPolicy) -> Result<String> {
     static ONNX: OnceLock<Regex> = OnceLock::new();
     let onnx = ONNX.get_or_init(|| Regex::new(r"(?i)^onnxruntime(?:-gpu)?(?:[<>=;\s]|$)").unwrap());
-    let distribution = distribution(platform, policy.amd);
+    let distribution = distribution(platform, policy);
     let lines = content.lines().collect::<Vec<_>>();
     let selected = lines
         .iter()
@@ -63,11 +63,17 @@ pub fn resolve(content: &str, platform: &str, policy: &TorchPolicy) -> Result<St
     let mut output = lines
         .into_iter()
         .filter(|line| !onnx.is_match(line.trim()))
-        .map(str::to_owned)
+        // An existing wheel with another accelerator still satisfies torch==X.Y.Z.
+        .map(|line| match policy {
+            TorchPolicy::Wheel(tag) if line.trim().starts_with("torch==") => {
+                format!("{}+{tag}", line.trim())
+            }
+            _ => line.to_owned(),
+        })
         .collect::<Vec<_>>();
     output.push(selected.into());
     let content = output.join("\n");
-    if policy.amd {
+    if *policy == TorchPolicy::WindowsRocm {
         static AMD: OnceLock<Regex> = OnceLock::new();
         let omitted = AMD.get_or_init(|| {
             Regex::new(r"(?i)^(?:torch==|torchaudio==|torchvision|nvidia-|onnxruntime-gpu)")
@@ -80,4 +86,24 @@ pub fn resolve(content: &str, platform: &str, policy: &TorchPolicy) -> Result<St
             .join("\n"));
     }
     Ok(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repair_requires_matching_runtime_even_when_torch_is_already_installed() {
+        let requirements =
+            "torch==2.11.0\nonnxruntime>=1.22,<2\nonnxruntime-gpu==1.22.0; sys_platform == 'win32'";
+        for tag in ["rocm7.2", "cpu", "cu128"] {
+            let result = resolve(requirements, "linux", &TorchPolicy::Wheel(tag.into())).unwrap();
+            assert_eq!(result, format!("torch==2.11.0+{tag}\nonnxruntime>=1.22,<2"));
+        }
+        let win = resolve(requirements, "win32", &TorchPolicy::WindowsRocm).unwrap();
+        assert_eq!(win, "onnxruntime>=1.22,<2");
+        assert_eq!(
+            resolve(requirements, "win32", &TorchPolicy::Wheel("cu128".into())).unwrap(),
+            "torch==2.11.0+cu128\nonnxruntime-gpu==1.22.0"
+        );
+    }
 }

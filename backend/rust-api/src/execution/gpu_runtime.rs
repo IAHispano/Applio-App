@@ -136,9 +136,10 @@ pub fn legacy_nvidia(devices: &[Nvidia]) -> bool {
     })
 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct TorchPolicy {
-    pub cuda: Option<String>,
-    pub amd: bool,
+pub enum TorchPolicy {
+    Apple,
+    WindowsRocm,
+    Wheel(String),
 }
 pub fn torch_policy(
     platform: &str,
@@ -147,37 +148,39 @@ pub fn torch_policy(
     devices: &[Nvidia],
     driver: Option<(u32, u32)>,
 ) -> TorchPolicy {
-    if platform == "win32" && amd {
-        return TorchPolicy {
-            cuda: None,
-            amd: true,
-        };
-    }
-    let explicit = explicit.unwrap_or("").trim().to_ascii_lowercase();
-    let override_tag = explicit
+    let choice = explicit.unwrap_or("").trim().to_ascii_lowercase();
+    let cuda = choice
         .strip_prefix("cu")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|v| v.is_ascii_digit()));
+    let no_nvidia = devices.is_empty() && driver.is_none();
+    if platform == "darwin" {
+        return TorchPolicy::Apple;
+    }
+    if choice == "cpu" || cuda {
+        return TorchPolicy::Wheel(choice);
+    }
+    if platform == "win32" && amd {
+        return TorchPolicy::WindowsRocm;
+    }
+    if platform == "linux" && (choice == "rocm7.2" || (amd && no_nvidia)) {
+        return TorchPolicy::Wheel("rocm7.2".into());
+    }
     let oldest = devices
         .iter()
         .map(|gpu| gpu.compute_cap)
         .filter(|v| *v > 0.)
         .reduce(f64::min)
         .unwrap_or(0.);
-    let legacy = legacy_nvidia(devices);
-    let cuda = if override_tag {
-        Some(explicit)
-    } else if explicit == "cpu" || platform == "darwin" || oldest > 0. && oldest < 5. {
-        None
-    } else if legacy || oldest > 0. && oldest < 7.5 {
-        Some("cu126".into())
-    } else if oldest >= 10. {
-        Some("cu128".into())
-    } else if driver.is_some_and(|version| version < (12, 8)) {
-        Some("cu126".into())
+    let tag = if no_nvidia || (oldest > 0. && oldest < 5.) {
+        "cpu"
+    } else if legacy_nvidia(devices)
+        || (oldest < 10. && driver.is_some_and(|version| version < (12, 8)))
+    {
+        "cu126"
     } else {
-        Some("cu128".into())
+        "cu128"
     };
-    TorchPolicy { cuda, amd: false }
+    TorchPolicy::Wheel(tag.into())
 }
 pub fn rocm_installed(venv: &Path) -> bool {
     let library = venv.join("Lib/site-packages/torch/lib");
@@ -608,6 +611,44 @@ pub fn find_hip() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn torch_selection_respects_hardware_and_explicit_backends() {
+        let gpu = [Nvidia {
+            name: "RTX 3060 Ti".into(),
+            compute_cap: 8.6,
+        }];
+        let wheel = |s: &str| TorchPolicy::Wheel(s.to_owned());
+        assert_eq!(torch_policy("linux", false, None, &[], None), wheel("cpu"));
+        assert_eq!(
+            torch_policy("linux", true, None, &[], None),
+            wheel("rocm7.2")
+        );
+        assert_eq!(
+            torch_policy("linux", true, None, &gpu, None),
+            wheel("cu128")
+        );
+        assert_eq!(
+            torch_policy("linux", true, Some("rocm7.2"), &gpu, None),
+            wheel("rocm7.2")
+        );
+        assert_eq!(
+            torch_policy("linux", true, Some("cpu"), &[], None),
+            wheel("cpu")
+        );
+        assert_eq!(
+            torch_policy("win32", true, None, &[], None),
+            TorchPolicy::WindowsRocm
+        );
+        assert_eq!(
+            torch_policy("win32", false, None, &gpu, Some((12, 6))),
+            wheel("cu126")
+        );
+        assert_eq!(
+            torch_policy("darwin", false, None, &[], None),
+            TorchPolicy::Apple
+        );
+    }
 
     #[test]
     fn miopen_toolchain_requires_compiler_and_windows_sdk_headers() {

@@ -15,6 +15,11 @@ engine. Conversion reuses a loaded worker. Realtime audio travels over private
 binary pipes between the API and the engine. The interface uses React.
 Install / Repair manages the native libraries and Python tools for optional features.
 
+On Linux, setup selects ROCm 7.2 when the user has read and write access to
+`/dev/kfd` and no NVIDIA GPU is detected. To choose a backend explicitly,
+start the app with `UV_TORCH_BACKEND=rocm7.2`, `cu128`, or `cpu`, then run
+**Install / Repair**. The app-specific `APPLIO_TORCH_CUDA` override takes precedence.
+
 <details>
 <summary>Desktop CPU benchmarks</summary>
 
