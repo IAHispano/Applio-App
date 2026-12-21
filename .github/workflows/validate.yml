@@ -107,7 +107,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y libfontconfig1-dev libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-tools xvfb dbus-x11
+          sudo apt-get install --no-install-recommends -y libfontconfig1-dev libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-tools xvfb xauth dbus-x11
       - run: pnpm install --frozen-lockfile --prefer-offline
       - name: Check TypeScript
         run: pnpm -r typecheck
@@ -159,9 +159,26 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          image=$(find target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -print -quit)
-          test -n "$image"
-          echo "AppImage present: $image"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/applio-config" WEBKIT_DISABLE_DMABUF_RENDERER=1
+          export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 APPLIO_OFFLINE=1
+          image=(target/release/bundle/appimage/*.AppImage)
+          test -s "${image[0]}"
+          dbus-run-session -- xvfb-run -a bash -seu -- "${image[0]}" <<'BASH'
+          "$1" --appimage-extract-and-run &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          log="$XDG_CONFIG_HOME/Applio/app-logs/launcher.log"
+          for attempt in {1..60}; do
+            kill -0 "$pid" 2>/dev/null || break
+            if grep -q 'Interface ready' "$log" 2>/dev/null && curl -fsS --max-time 2 http://127.0.0.1:8000/api/health | grep -q '"runtime":"rust"'; then
+              echo "Packaged WebView and native API started"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          cat "$log"
+          exit 1
+          BASH
       - name: Smoke-test macOS disk image
         if: runner.os == 'macOS'
         shell: bash
