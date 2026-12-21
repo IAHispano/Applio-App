@@ -16,6 +16,11 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+// Intel macOS lacks a PyTorch 2.11 wheel. Keep the conda prefix separate
+// from any existing Python venv so updates never overwrite a user's environment.
+pub const INTEL_MAC: bool = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+pub const ENV_DIR: &str = if INTEL_MAC { ".applio-intel" } else { ".venv" };
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Python {
     pub cmd: Vec<String>,
@@ -156,7 +161,7 @@ pub fn candidates(runtime: &EngineRuntime) -> Vec<Python> {
         vec![runtime.python_bin().to_string_lossy().into_owned()],
         "runtime",
     );
-    for name in [".venv", "venv", "env"] {
+    for name in [ENV_DIR, "venv", "env"] {
         let root = runtime.data.join(name);
         let python = if cfg!(windows) {
             stage_windows_venv(&root).unwrap_or_else(|| root.join("Scripts/python.exe"))

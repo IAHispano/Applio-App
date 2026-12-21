@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-${{ github.event.pull_request.number || github.ref }}
+  group: validate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -86,7 +86,15 @@ jobs:
       - name: Install build-time LibTorch
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == X64 ]]; then
+            tool="$RUNNER_TEMP/micromamba"
+            curl -fsSL --retry 3 https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64 -o "$tool"
+            echo "7145a006d7885546b4e3fdfb5115eafa8a8a19b7e11f3d1fdb7ae3ac25bae2dc  $tool" | shasum -a 256 -c -
+            chmod 700 "$tool"
+            "$tool" create --no-rc -y --override-channels -c conda-forge -p "$RUNNER_TEMP/torch" python=3.12 'pytorch=2.11.0=cpu_generic*' numpy=2.4.6 torchaudio=2.11.0 torchvision=0.26.0 pip
+            echo "$RUNNER_TEMP/torch/bin" >> "$GITHUB_PATH"
+            echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
+          elif [[ "$RUNNER_OS" == macOS ]]; then
             python -m pip install torch==2.11.0
           else
             python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
@@ -113,6 +121,30 @@ jobs:
         run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+      - name: Exercise staged engine and realtime workers
+        shell: python
+        run: |
+          import json, os, pathlib, subprocess, sys, sysconfig
+          engine = pathlib.Path("frontend/desktop/resources/backend/applio/target/release/applio")
+          packages = pathlib.Path(sysconfig.get_path("purelib"))
+          libs = [str(packages / "torch/lib")]
+          if sys.platform == "win32":
+              engine = engine.with_suffix(".exe")
+              key = "PATH"
+          elif sys.platform == "darwin":
+              key = "DYLD_LIBRARY_PATH"
+              if os.environ["RUNNER_ARCH"] == "X64":
+                  libs.insert(0, str(pathlib.Path(sys.prefix) / "lib"))
+          else:
+              key = "LD_LIBRARY_PATH"
+          if os.environ.get(key):
+              libs.append(os.environ[key])
+          os.environ[key] = os.pathsep.join(libs)
+          for mode in ("worker", "realtime-worker"):
+              result = subprocess.run([engine, mode, "--device", "cpu"],
+                  input='{"command":"ping","id":"smoke"}\n{"command":"shutdown"}\n',
+                  text=True, stdout=subprocess.PIPE, timeout=60, check=True)
+              assert any(json.loads(line).get("type") == "pong" for line in result.stdout.splitlines()), result.stdout
       - name: Verify AppImage media bundle
         if: runner.os == 'Linux'
         run: node scripts/collect-tauri-artifacts.mjs --check-appimage-media

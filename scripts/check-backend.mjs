@@ -31,6 +31,12 @@ try {
     env.VIRTUAL_ENV = path.dirname(bin);
     env.PATH = bin + path.delimiter + env.PATH;
   }
+  if (process.platform === "darwin" && process.arch === "x64") {
+    // conda-forge puts the C++ headers in the environment prefix.
+    const prefix = execFileSync("python3", ["-c", "import sys; print(sys.prefix)"], { env, encoding: "utf8" }).trim();
+    env.LIBTORCH_INCLUDE = prefix;
+    env.CPLUS_INCLUDE_PATH = [path.join(prefix, "include"), path.join(prefix, "include/torch/csrc/api/include"), env.CPLUS_INCLUDE_PATH].filter(Boolean).join(":");
+  }
   env.CARGO_TARGET_DIR = path.join(backend, "target");
   execFileSync("cargo", ["build", "--release", "--locked", "--no-default-features", "--bin", "applio"], {
     cwd: backend, env, stdio: "inherit",

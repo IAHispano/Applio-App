@@ -165,7 +165,15 @@ jobs:
       - name: Install build-time LibTorch
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == X64 ]]; then
+            tool="$RUNNER_TEMP/micromamba"
+            curl -fsSL --retry 3 https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64 -o "$tool"
+            echo "7145a006d7885546b4e3fdfb5115eafa8a8a19b7e11f3d1fdb7ae3ac25bae2dc  $tool" | shasum -a 256 -c -
+            chmod 700 "$tool"
+            "$tool" create --no-rc -y --override-channels -c conda-forge -p "$RUNNER_TEMP/torch" python=3.12 'pytorch=2.11.0=cpu_generic*' numpy=2.4.6 torchaudio=2.11.0 torchvision=0.26.0 pip
+            echo "$RUNNER_TEMP/torch/bin" >> "$GITHUB_PATH"
+            echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
+          elif [[ "$RUNNER_OS" == macOS ]]; then
             python -m pip install torch==2.11.0
           else
             python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu

@@ -55,7 +55,9 @@ and the platform's Tauri prerequisites (MSVC C++ tools and WebView2 on Windows).
 Activate a Python 3.12 build environment with PyTorch 2.11.0 for LibTorch.
 On Linux and Windows, install it with
 `python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu`.
-On Apple Silicon, omit the index option. Intel macOS lacks a compatible wheel.
+On Apple Silicon, omit the index option. On Intel Macs, use a conda-forge
+environment with Python 3.12 and `pytorch=2.11.0=cpu_generic*`. The desktop
+installer manages an isolated conda-forge environment on Intel Macs.
 
 ```bash
 git clone --recurse-submodules https://github.com/IAHispano/Applio-App.git

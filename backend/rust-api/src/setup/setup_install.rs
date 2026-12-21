@@ -889,6 +889,57 @@ async fn amd(
     }
     Ok(())
 }
+async fn intel_mac_runtime(
+    engine: &NativeEngine,
+    id: &str,
+    prefix: &Path,
+    token: &CancellationToken,
+) -> Result<()> {
+    let action = if prefix.try_exists()? {
+        if prefix.is_symlink() || !prefix.join("conda-meta/history").is_file() {
+            bail!("Invalid Intel Mac runtime directory: {}", prefix.display());
+        }
+        "install"
+    } else {
+        "create"
+    };
+    let temp = tempfile::tempdir()?;
+    let tool = temp.path().join("micromamba");
+    download(
+        engine, id,
+        "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64",
+        &tool, token, Some("7145a006d7885546b4e3fdfb5115eafa8a8a19b7e11f3d1fdb7ae3ac25bae2dc"),
+    ).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let mut spec = command(
+        engine,
+        tool,
+        [
+            action,
+            "--no-rc",
+            "--yes",
+            "--override-channels",
+            "--channel",
+            "conda-forge",
+            "python=3.12",
+            "pytorch=2.11.0=cpu_generic*",
+            "numpy=2.4.6",
+            "torchaudio=2.11.0",
+            "torchvision=0.26.0",
+            "pip",
+            "--prefix",
+        ],
+    )?;
+    spec.args.push(prefix.into());
+    spec.env
+        .insert("MAMBA_ROOT_PREFIX".into(), temp.path().join("cache").into());
+    run(engine, id, &spec, token, 3600).await
+}
+
 pub(crate) async fn install(
     engine: &Arc<NativeEngine>,
     id: &str,
@@ -898,17 +949,22 @@ pub(crate) async fn install(
     engine
         .jobs
         .stage(id, "Creating Python environment…", None, None);
-    let uv = match uv(engine, id, token).await {
-        Ok(uv) => uv,
-        Err(error) if token.is_cancelled() => return Err(error),
-        Err(error) => {
-            engine
-                .jobs
-                .log(id, &format!("uv note: {error}; trying system Python."));
-            None
+    let venv = engine.runtime.data.join(python_runtime::ENV_DIR);
+    let uv = if python_runtime::INTEL_MAC {
+        intel_mac_runtime(engine, id, &venv, token).await?;
+        None
+    } else {
+        match uv(engine, id, token).await {
+            Ok(uv) => uv,
+            Err(error) if token.is_cancelled() => return Err(error),
+            Err(error) => {
+                engine
+                    .jobs
+                    .log(id, &format!("uv note: {error}; trying system Python."));
+                None
+            }
         }
     };
-    let venv = engine.runtime.data.join(".venv");
     let executable = venv_python(&venv);
     let valid = if executable.is_file() {
         setup_routes::run_check(&command(engine, &executable, ["--version"])?, token, 15)
@@ -920,6 +976,9 @@ pub(crate) async fn install(
     } else {
         false
     };
+    if !valid && python_runtime::INTEL_MAC {
+        bail!("Intel Mac runtime installation failed");
+    }
     if !valid {
         validate_venv_rebuild(&engine.runtime.data, &venv)?;
         let mut created = false;

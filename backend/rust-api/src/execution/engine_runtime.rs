@@ -267,7 +267,19 @@ impl EngineRuntime {
                 args[0] = self.code.join(script).into_os_string();
             }
         }
-        let mut spec = CommandSpec::new(&self.python, &self.data).args(args);
+        let installed = self
+            .data
+            .join(crate::python_runtime::ENV_DIR)
+            .join("bin/python");
+        let python = if crate::python_runtime::INTEL_MAC
+            && installed.is_file()
+            && self.env("PYTHON_BIN").is_none()
+        {
+            &installed
+        } else {
+            &self.python
+        };
+        let mut spec = CommandSpec::new(python, &self.data).args(args);
         // The AppImage type-2 runtime always exports PYTHONHOME=$APPDIR/usr
         // (plus an AppDir PYTHONPATH), even though the bundle ships no
         // Python. Any inherited PYTHONHOME hijacks sys.prefix of the spawned
@@ -389,9 +401,11 @@ impl EngineRuntime {
             .python
             .parent()
             .and_then(Path::parent)
-            .filter(|root| root.join("pyvenv.cfg").is_file())
+            .filter(|root| {
+                root.join("pyvenv.cfg").is_file() || root.join("conda-meta/history").is_file()
+            })
             .map(Path::to_owned)
-            .unwrap_or_else(|| self.data.join(".venv"));
+            .unwrap_or_else(|| self.data.join(crate::python_runtime::ENV_DIR));
         let dirs = if cfg!(windows) {
             vec![venv.join("Lib/site-packages")]
         } else {
@@ -408,6 +422,9 @@ impl EngineRuntime {
             "LD_LIBRARY_PATH"
         };
         let mut paths: Vec<_> = dirs.iter().map(|d| d.join("torch/lib")).collect();
+        if crate::python_runtime::INTEL_MAC {
+            paths.insert(0, venv.join("lib"));
+        }
         if let Some(value) = spec
             .env
             .get(OsStr::new(key))
@@ -548,7 +565,7 @@ fn confined_relative(path: &str) -> Result<PathBuf> {
     Ok(output)
 }
 fn detect_python(data: &Path) -> PathBuf {
-    for folder in [".venv", "venv", "env"] {
+    for folder in [crate::python_runtime::ENV_DIR, "venv", "env"] {
         let candidate = data.join(folder).join(if cfg!(windows) {
             "Scripts/python.exe"
         } else {

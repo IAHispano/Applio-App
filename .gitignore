@@ -30,6 +30,7 @@ rvc/models
 env
 venv
 .venv
+.applio-intel/
 
 # Node workspaces
 node_modules
