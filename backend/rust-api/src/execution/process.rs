@@ -74,6 +74,13 @@ pub struct ManagedProcess {
 
 impl ManagedProcess {
     pub fn spawn(spec: &CommandSpec) -> Result<Self> {
+        let (process, stdout, sender) = Self::spawn_piped(spec)?;
+        tokio::spawn(pump(stdout, Stream::Stdout, sender));
+        Ok(process)
+    }
+    pub(super) fn spawn_piped(
+        spec: &CommandSpec,
+    ) -> Result<(Self, tokio::process::ChildStdout, mpsc::Sender<OutputEvent>)> {
         // Resolve an explicit child PATH ourselves. Windows CreateProcess search
         // must not accidentally select a different tool from the host PATH.
         let program = if spec.program.components().count() == 1 {
@@ -128,14 +135,17 @@ impl ManagedProcess {
         // Bound producer queues. A slow UI or a noisy training subprocess
         // applies backpressure instead of allocating an unbounded log buffer.
         let (sender, output) = mpsc::channel(128);
-        tokio::spawn(pump(stdout, Stream::Stdout, sender.clone()));
-        tokio::spawn(pump(stderr, Stream::Stderr, sender));
-        Ok(Self {
-            child,
-            stdin,
-            output,
-            tree,
-        })
+        tokio::spawn(pump(stderr, Stream::Stderr, sender.clone()));
+        Ok((
+            Self {
+                child,
+                stdin,
+                output,
+                tree,
+            },
+            stdout,
+            sender,
+        ))
     }
 
     pub fn id(&self) -> Option<u32> {
@@ -149,6 +159,10 @@ impl ManagedProcess {
         stdin.write_all(&bytes).await?;
         stdin.flush().await?;
         Ok(())
+    }
+
+    pub(super) fn take_input(&mut self) -> Result<ChildStdin> {
+        self.stdin.take().context("Missing process input")
     }
 
     pub async fn next_line(&mut self) -> Result<Option<(Stream, String)>> {
@@ -210,7 +224,13 @@ impl ManagedProcess {
             bail!("Stopped by user");
         }
         let mut process = Self::spawn(spec)?;
-        process.stdin.take();
+        let training = spec.args.iter().any(|arg| arg == "--stop-on-stdin")
+            && spec.args.first().is_some_and(|arg| arg == "train");
+        if !training {
+            process.stdin.take();
+        }
+        let mut stopping = false;
+        let mut deadline = tokio::time::Instant::now();
         let mut stdout = String::new();
         let mut stderr = String::new();
         let mut output_open = true;
@@ -218,9 +238,20 @@ impl ManagedProcess {
         loop {
             tokio::select! {
                 biased;
-                _ = cancelled.cancelled() => {
+                _ = cancelled.cancelled(), if !stopping => {
+                    if training {
+                        // EOF asks the trainer to finish its current batch and persist both networks.
+                        process.stdin.take();
+                        stopping=true;
+                        deadline=tokio::time::Instant::now()+Duration::from_secs(120);
+                        continue;
+                    }
                     process.stop().await?;
                     bail!("Stopped by user");
+                }
+                _ = tokio::time::sleep_until(deadline), if stopping => {
+                    process.stop().await?;
+                    bail!("Timed out waiting for the training checkpoint");
                 }
                 result = process.child.wait() => {
                     status = result?;
@@ -245,6 +276,9 @@ impl ManagedProcess {
                 }
                 OutputEvent::ReadError(error) => bail!(error),
             }
+        }
+        if stopping {
+            bail!("Stopped by user");
         }
         trim_tail(&mut stdout, STDOUT_TAIL);
         trim_tail(&mut stderr, STDERR_TAIL);
@@ -598,3 +632,28 @@ pub fn signal_process(pid: u32, force: bool) {
 }
 #[cfg(not(unix))]
 pub fn signal_process(_pid: u32, _force: bool) {}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn training_cancellation_waits_for_checkpoint_after_eof() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = dir.path().join("train");
+    std::fs::write(
+        &script,
+        "echo started\ncat >/dev/null\nsleep 0.1\necho saved > checkpoint\n",
+    )?;
+    let spec = CommandSpec::new("sh", dir.path()).args(["train", "--stop-on-stdin"]);
+    let stop = CancellationToken::new();
+    let result = ManagedProcess::run(&spec, &stop, |_, line| {
+        if line == "started" {
+            stop.cancel()
+        }
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("checkpoint"))?.trim(),
+        "saved"
+    );
+    Ok(())
+}

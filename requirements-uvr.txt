@@ -7,3 +7,9 @@ rotary-embedding-torch>=0.6.0
 beartype>=0.18.0
 ml_collections>=1.1.0
 samplerate>=0.2
+torchaudio==2.11.0
+librosa==0.11.0
+einops==0.8.2
+tqdm==4.68.4
+pyyaml>=6
+requests==2.34.2

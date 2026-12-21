@@ -17,6 +17,12 @@ MODULES = (
     "beartype",
     "ml_collections",
     "samplerate",
+    "requests",
+    "tqdm",
+    "einops",
+    "librosa",
+    "torchaudio",
+    "yaml",
 )
 
 # Native AMD ROCm wheels live in AMD's index, not in download.pytorch.org.

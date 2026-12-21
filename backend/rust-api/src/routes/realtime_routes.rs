@@ -1,4 +1,5 @@
 use crate::{engine::NativeEngine, processing_routes::Error, uploads};
+use anyhow::{bail, ensure, Result};
 use axum::{
     extract::{
         ws::{Message, WebSocketUpgrade},
@@ -9,9 +10,8 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 pub fn router(engine: Arc<NativeEngine>) -> Router {
     Router::new()
@@ -27,8 +27,7 @@ pub fn router(engine: Arc<NativeEngine>) -> Router {
         .with_state(engine)
 }
 async fn status(State(engine): State<Arc<NativeEngine>>) -> Json<Value> {
-    let active = engine.realtime.active().is_some();
-    let running = active && engine.realtime.reachable().await;
+    let running = engine.realtime.active().is_some();
     let mut status = engine.realtime.status();
     status["running"] = json!(running);
     status["scheduling"] = json!(engine.scheduler.status());
@@ -45,18 +44,14 @@ async fn ready(engine: &NativeEngine) -> Result<(), Error> {
 async fn prewarm(State(engine): State<Arc<NativeEngine>>) -> Result<Json<Value>, Error> {
     let generation = engine.realtime.generation();
     ready(&engine).await?;
-    let (started_at, reused) = engine
+    let (started_at, _) = engine
         .realtime
         .start(&engine, generation)
         .await
         .map_err(Error::internal)?;
-    if reused && engine.realtime.reachable().await {
-        Ok(Json(
-            json!({"ok":true,"running":true,"startedAt":started_at}),
-        ))
-    } else {
-        Ok(Json(json!({"ok":true,"starting":true})))
-    }
+    Ok(Json(
+        json!({"ok":true,"running":true,"startedAt":started_at}),
+    ))
 }
 async fn start(State(engine): State<Arc<NativeEngine>>) -> Result<Json<Value>, Error> {
     engine
@@ -77,32 +72,8 @@ async fn start(State(engine): State<Arc<NativeEngine>>) -> Result<Json<Value>, E
         .start(&engine, generation)
         .await
         .map_err(Error::internal)?;
-    let (_, cancelled) = engine
-        .realtime
-        .active()
-        .ok_or_else(|| Error::internal("Realtime engine exited."))?;
-    for _ in 0..300 {
-        if cancelled.is_cancelled() || engine.realtime.generation() != generation {
-            return Err(Error::internal("Realtime start cancelled by stop"));
-        }
-        if engine.realtime.active().is_none() {
-            return Err(Error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Realtime engine exited. Check uvicorn is installed and a GPU/model is available.","logs":engine.realtime.status()["logs"]}),
-            ));
-        }
-        if engine.realtime.reachable().await {
-            let mut body = json!({"ok":true,"startedAt":started_at});
-            if reused {
-                body["reused"] = json!(true);
-            }
-            return Ok(Json(body));
-        }
-        tokio::select! {_=cancelled.cancelled()=>{},_=tokio::time::sleep(Duration::from_millis(100))=>{}}
-    }
-    Err(Error(
-        StatusCode::GATEWAY_TIMEOUT,
-        json!({"error":"Realtime engine did not come up in time.","logs":engine.realtime.status()["logs"]}),
+    Ok(Json(
+        json!({"ok":true,"startedAt":started_at,"reused":reused}),
     ))
 }
 async fn stop(State(engine): State<Arc<NativeEngine>>) -> Result<Json<Value>, Error> {
@@ -153,34 +124,36 @@ async fn record(
             json!({"error":"Engine unreachable: realtime is stopped"}),
         )
     })?;
-    let operation = async {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(30))
-            .build()?;
-        let response = client
-            .post(format!("http://127.0.0.1:{}/record", engine.realtime.port))
-            .json(&input.body)
-            .send()
-            .await?;
-        let status = response.status();
-        let body = response.json::<Value>().await.unwrap_or_else(|_| json!({}));
-        Ok::<_, anyhow::Error>((status, Json(body)))
+    let starting = match input.body["record_button"].as_str() {
+        Some("Start") => true,
+        Some("Stop") => false,
+        _ => return Err(Error::input("Invalid recording request")),
     };
-    tokio::select! {
-        _=cancelled.cancelled()=>Err(Error(StatusCode::BAD_GATEWAY,json!({"error":"Engine unreachable: realtime stopped"}))),
-        result=operation=>result.map_err(|error|Error(StatusCode::BAD_GATEWAY,json!({"error":format!("Engine unreachable: {error}")}))),
+    let body = if starting {
+        json!({"command":"record_start","record_audio_path":input.body["record_audio_path"],"export_format":input.body["export_format"]})
+    } else {
+        json!({"command":"record_stop"})
+    };
+    let (result, _) = engine
+        .realtime
+        .request(&cancelled, body, Default::default())
+        .await
+        .map_err(Error::internal)?;
+    if result["type"] == "error" {
+        return Err(Error::input(&result["error"]));
     }
+    Ok((
+        StatusCode::OK,
+        Json(
+            json!({"type":"info","value":if starting {"Start recording..."}else{"Stop recording!"},"button": if starting {"Stop"}else{"Start"},"path":if starting {Value::Null}else{result["path"].clone()}}),
+        ),
+    ))
 }
 async fn audio(State(engine): State<Arc<NativeEngine>>, ws: WebSocketUpgrade) -> Response {
     socket(engine, ws, true).await
 }
 async fn change_config(State(engine): State<Arc<NativeEngine>>, ws: WebSocketUpgrade) -> Response {
     socket(engine, ws, false).await
-}
-fn is_eager_retry(text: &str) -> bool {
-    text.contains("retry_eager")
-        && serde_json::from_str::<Value>(text).is_ok_and(|message| message["type"] == "retry_eager")
 }
 async fn socket(engine: Arc<NativeEngine>, ws: WebSocketUpgrade, audio: bool) -> Response {
     let Some((_, mut cancelled)) = engine.realtime.active() else {
@@ -208,98 +181,132 @@ async fn socket(engine: Arc<NativeEngine>, ws: WebSocketUpgrade, audio: bool) ->
     } else {
         None
     };
-    let url = format!(
-        "ws://127.0.0.1:{}/{}",
-        engine.realtime.port,
-        if audio { "ws-audio" } else { "change-config" }
-    );
-    let upstream = tokio::select! {
-        _=cancelled.cancelled()=>return Error(StatusCode::BAD_GATEWAY,json!({"error":"Realtime stopped"})).into_response(),
-        upstream=tokio::time::timeout(Duration::from_secs(15),tokio_tungstenite::connect_async_with_config(url,None,true))=>upstream,
-    };
-    let upstream = match upstream {
-        Ok(Ok((socket, _))) => socket,
-        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
-            return Error(
-                response.status(),
-                json!({"error":"Realtime engine rejected the connection"}),
-            )
-            .into_response()
-        }
-        _ => {
-            return Error(
-                StatusCode::BAD_GATEWAY,
-                json!({"error":"Realtime engine unavailable"}),
-            )
-            .into_response()
-        }
-    };
-    ws.max_message_size(16 * 1024 * 1024)
-        .on_upgrade(move |client| async move {
-            let _session = session;
-            let (mut client_sink, mut client_stream) = client.split();
-            let (mut engine_sink, mut engine_stream) = upstream.split();
-            let to_engine = async {
-                while let Some(Ok(message)) = client_stream.next().await {
-                    use tokio_tungstenite::tungstenite::Message as Upstream;
-                    let message = match message {
-                        Message::Text(text) => Upstream::Text(text.to_string().into()),
-                        Message::Binary(data) => Upstream::Binary(data),
-                        Message::Ping(data) => Upstream::Ping(data),
-                        Message::Pong(data) => Upstream::Pong(data),
-                        Message::Close(_) => break,
-                    };
-                    if tokio::time::timeout(Duration::from_secs(15), engine_sink.send(message))
-                        .await
-                        .map_or(true, |r| r.is_err())
-                    {
-                        break;
-                    }
-                }
-            };
-            let to_client = async {
-                while let Some(Ok(message)) = engine_stream.next().await {
-                    use tokio_tungstenite::tungstenite::Message as Upstream;
-                    let message = match message {
-                        Upstream::Text(text) => {
-                            // The proxy can close the session before the Python exit
-                            // code is observed. Save the fallback before forwarding it.
-                            if audio && is_eager_retry(text.as_str()) {
-                                engine.realtime.disable_cuda_graphs();
-                            }
-                            Message::Text(text.to_string().into())
-                        }
-                        Upstream::Binary(data) => Message::Binary(data),
-                        Upstream::Ping(data) => Message::Ping(data),
-                        Upstream::Pong(data) => Message::Pong(data),
-                        Upstream::Close(_) => break,
-                        Upstream::Frame(_) => continue,
-                    };
-                    if tokio::time::timeout(Duration::from_secs(15), client_sink.send(message))
-                        .await
-                        .map_or(true, |r| r.is_err())
-                    {
-                        break;
-                    }
-                }
-            };
-            tokio::select! {_=cancelled.cancelled()=>{},_=to_engine=>{},_=to_client=>{}}
-            // Dropping the audio guard requests process shutdown. The supervisor
-            // drops the GPU lease only after stopping the owned process tree.
+    ws.max_message_size(48000 * 4)
+        .on_upgrade(move |ws| async move {
+            let _guard = session;
+            serve_socket(ws, engine, cancelled, audio).await;
         })
         .into_response()
+}
+async fn serve_socket(
+    mut ws: axum::extract::ws::WebSocket,
+    engine: Arc<NativeEngine>,
+    cancelled: tokio_util::sync::CancellationToken,
+    audio: bool,
+) {
+    let mut opened = false;
+    loop {
+        let frame = tokio::select! {
+            _=cancelled.cancelled()=>break,
+            msg=ws.recv()=>match msg { Some(Ok(frame))=>frame,_=>break }
+        };
+        let (body, pcm) = match frame {
+            Message::Text(text) => match command(&text, audio && !opened) {
+                Ok(body) => (body, Default::default()),
+                Err(error) => {
+                    let _ = ws.send(error_frame(&error.to_string())).await;
+                    break;
+                }
+            },
+            Message::Binary(bytes)
+                if audio && opened && !bytes.is_empty() && bytes.len() % 4 == 0 =>
+            {
+                (
+                    json!({"command":"block_pcm","pcm_bytes":bytes.len(),"pad_block":true}),
+                    bytes,
+                )
+            }
+            Message::Ping(_) | Message::Pong(_) => continue,
+            _ => break,
+        };
+        let configure = body["command"] == "configure";
+        let (mut reply, pcm) = match engine.realtime.request(&cancelled, body, pcm).await {
+            Ok(response) => response,
+            Err(error) => {
+                let _ = ws.send(error_frame(&error.to_string())).await;
+                break;
+            }
+        };
+        match reply["type"].as_str() {
+            Some("stream_ready") => {
+                opened = true;
+                reply["type"] = json!("ready");
+            }
+            Some("audio") => {
+                reply =
+                    json!({"type":"latency","value":reply["latency_ms"],"volume":reply["volume"]});
+            }
+            Some("error") if configure => {
+                reply = json!({"type":"config_error","id":reply["id"],"message":reply["error"]});
+            }
+            Some("error") => {
+                let _ = ws
+                    .send(error_frame(
+                        reply["error"].as_str().unwrap_or("Realtime failed"),
+                    ))
+                    .await;
+                break;
+            }
+            _ => {}
+        }
+        let send = async {
+            ws.send(Message::Text(reply.to_string().into())).await?;
+            if !pcm.is_empty() {
+                ws.send(Message::Binary(pcm)).await?;
+            }
+            Ok::<_, axum::Error>(())
+        };
+        tokio::select! {_=cancelled.cancelled()=>break,result=send=>if result.is_err(){break}}
+    }
+}
+fn error_frame(message: &str) -> Message {
+    Message::Text(json!({"type":"error","message":message}).to_string().into())
+}
+fn command(text: &str, can_open: bool) -> Result<Value> {
+    let mut msg: Value = serde_json::from_str(text)?;
+    let open = match msg["type"].as_str() {
+        Some("init") if can_open => true,
+        Some("configure") => false,
+        _ => bail!("Invalid realtime operation"),
+    };
+    let id = msg["id"].clone();
+    let mut params = if open { msg } else { msg["changes"].take() };
+    ensure!(params.is_object(), "Missing stream parameters");
+    // Recording is controlled separately. WebAudio supplies 48 kHz mono PCM
+    // and uses percentages for the input gain.
+    if let Some(gain) = params.get_mut("input_audio_gain") {
+        let value = gain
+            .as_f64()
+            .filter(|v| (0.0..=200.0).contains(v))
+            .ok_or_else(|| anyhow::anyhow!("Invalid input gain"))?;
+        *gain = json!(value / 100.);
+    }
+    if open {
+        params["record_audio"] = json!(false);
+        params["audio_sample_rate"] = json!(48000);
+        Ok(json!({"command":"open","id":id,"params":params}))
+    } else {
+        Ok(json!({"command":"configure","id":id,"changes":params}))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_eager_retry;
-
+    use super::*;
     #[test]
-    fn only_the_engine_retry_event_switches_inference_mode() {
-        assert!(is_eager_retry(r#"{"type": "retry_eager"}"#));
-        assert!(!is_eager_retry(
-            r#"{"type": "config_error", "message": "retry_eager"}"#
-        ));
-        assert!(!is_eager_retry(r#"{"type": "latency", "value": 10}"#));
+    fn only_audio_can_open_and_gain_is_scaled_once() {
+        let init = r#"{"type":"init","input_audio_gain":100,"record_audio":true}"#;
+        assert!(command(init, false).is_err());
+        let request = command(init, true).unwrap();
+        assert_eq!(request["params"]["record_audio"], false);
+        assert_eq!(request["params"]["input_audio_gain"], 1.0);
+        let change = command(
+            r#"{"type":"configure","id":42,"changes":{"input_audio_gain":50}}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(change["changes"]["input_audio_gain"], 0.5);
+        assert_eq!(change["id"], 42);
+        assert!(command(r#"{"command":"shutdown"}"#, true).is_err());
     }
 }

@@ -757,7 +757,7 @@ mod tests {
 
         let backend = root.path().join("backend");
         std::fs::create_dir_all(backend.join("rvc/configs")).unwrap();
-        std::fs::write(backend.join("rvc/configs/config.py"), "").unwrap();
+        std::fs::write(backend.join("requirements-engine.txt"), "").unwrap();
         let config = crate::ApiConfig {
             code_root: code,
             data_root: data,
@@ -906,7 +906,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, source) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/requirements-engine.txt", ""),
             ("uvr/install.py", "print('ready')"),
             (
                 "uvr/separate.py",

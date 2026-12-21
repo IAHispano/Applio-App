@@ -1,7 +1,6 @@
 """Applio-App CLI adapter around the pinned Applio engine."""
 
-import copy
-import importlib.util
+import sysconfig
 import json
 import os
 from pathlib import Path
@@ -9,59 +8,31 @@ import shutil
 import subprocess
 import sys
 
-# Apply the same checkpoint policy when this CLI is launched without Rust.
-_inherited_checkpoint_policy = {
-    key: os.environ.get(key)
-    for key in ("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "TORCH_FORCE_WEIGHTS_ONLY_LOAD")
-}
-os.environ.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
-os.environ["TORCH_FORCE_WEIGHTS_ONLY_LOAD"] = "1"
-
 current_script_directory = str(Path(__file__).resolve().parent)
 backend_root = Path(
     os.environ.get("APPLIO_BACKEND_ROOT")
     or Path(current_script_directory) / "backend" / "applio"
 ).resolve()
-if not (backend_root / "core.py").is_file():
-    raise RuntimeError(
-        "Applio backend missing. Run: git submodule update --init --recursive"
-    )
 os.environ.setdefault("APPLIO_ROOT", current_script_directory)
-os.environ.setdefault("APPLIO_CODE_ROOT", current_script_directory)
-os.environ["APPLIO_BACKEND_ROOT"] = str(backend_root)
+os.environ.setdefault("APPLIO_CODE_ROOT", str(backend_root))
+os.environ.setdefault("APPLIO_MODELS_DIR", str(Path(os.environ["APPLIO_ROOT"]) / "rvc/models"))
 sys.path.insert(0, str(backend_root))
-os.environ["PYTHONPATH"] = os.pathsep.join(
-    [str(backend_root), current_script_directory, os.environ.get("PYTHONPATH", "")]
+packages = Path(sysconfig.get_path("purelib"))
+if sys.platform != "win32":
+    key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    os.environ[key] = os.pathsep.join(
+        [str(packages / "torch/lib"), *filter(None, [os.environ.get(key)])]
+    )
+
+from frontend.applio_engine import call, launch_cli
+from frontend.callbacks import (
+    run_audio_analyzer_script, run_batch_infer_script, run_download_script,
+    run_extract_script, run_index_script, run_infer_script, run_model_blender_script,
+    run_model_information_script, run_preprocess_script, run_prerequisites_script,
+    run_train_script, run_tts_script,
 )
-spec = importlib.util.spec_from_file_location(
-    "applio_engine_core", backend_root / "core.py"
-)
-engine = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(engine)
-_engine_voice_converter = engine.import_voice_converter
 
-
-def import_voice_converter():
-    from backend.python.inference.optimized import install
-
-    install()
-    return _engine_voice_converter()
-
-
-engine.import_voice_converter = import_voice_converter
-for name in dir(engine):
-    if name.startswith("run_") or name in (
-        "load_voices_data",
-        "import_voice_converter",
-        "get_config",
-        "pretrained_selector",
-        "shutdown_after_training",
-        "append_data_shutdown_log",
-    ):
-        globals()[name] = getattr(engine, name)
-voices_data = engine.voices_data
-locales = engine.locales
-logs_path = engine.logs_path
+logs_path = os.environ.get("APPLIO_LOGS_DIR", "logs")
 python = sys.executable
 
 
@@ -97,15 +68,7 @@ def run_uvr_script(
     if single_stem:
         cmd.extend(["--single-stem", single_stem])
 
-    # Curated Demucs packages serialize model classes. Preserve their existing
-    # trust contract and any policy explicitly set by the caller.
-    separation_env = os.environ.copy()
-    for key, value in _inherited_checkpoint_policy.items():
-        if value is None:
-            separation_env.pop(key, None)
-        else:
-            separation_env[key] = value
-    result = subprocess.run(cmd, env=separation_env)
+    result = subprocess.run(cmd)
     if result.returncode != 0:
         return f"UVR separation failed with exit code {result.returncode}."
     return f"Audio separation completed successfully. Stems saved in: {output_dir}"
@@ -345,7 +308,7 @@ def interactive_mode():
                 )
                 print(
                     run_preprocess_script(
-                        m_name, d_path, sr, 2, "Automatic", False, False, 0.7, 3.0, 0.3
+                        m_name, d_path, sr, 2, "Automatic", False, 3.0, 0.3
                     )
                 )
             elif sub == "b":
@@ -386,7 +349,7 @@ def interactive_mode():
             elif sub == "b":
                 pth = prompt_with_default("Path to .pth file", "")
                 if pth and os.path.exists(pth):
-                    run_model_information_script(pth)
+                    print(run_model_information_script(pth))
             elif sub == "c":
                 name = prompt_with_default("Fused model name", "fused_model")
                 p1 = prompt_with_default("Path to Model 1 (.pth)", "")
@@ -406,12 +369,10 @@ def interactive_mode():
             if sub == "a":
                 inp = prompt_with_default("Audio file path", "")
                 if inp and os.path.exists(inp):
-                    run_audio_analyzer_script(inp)
+                    print(run_audio_analyzer_script(inp))
             elif sub == "b":
                 inp = prompt_with_default("Audio file path", "")
                 if inp and os.path.exists(inp):
-                    from rvc.lib.tools.f0_curve import extract_f0_curve
-
                     method = prompt_with_default(
                         "Method (rmvpe, fcpe, crepe, swift)", "rmvpe"
                     )
@@ -422,8 +383,7 @@ def interactive_mode():
                     txt = prompt_with_default(
                         "Output curve txt path", os.path.join(logs_path, "f0_curve.txt")
                     )
-                    img_res, txt_res = extract_f0_curve(inp, method, img, txt)
-                    print(f"Extracted F0 curve: {img_res}, {txt_res}")
+                    print(call("f0-curve", input_path=inp, method=method, output_image=img, output_txt=txt)["message"])
 
         elif choice == "8":
             print("\n--- [8] Install Prerequisites ---")
@@ -504,40 +464,6 @@ def cli(ctx):
             ctx.exit()
 
 
-# Reuse canonical engine commands; only interface defaults live here.
-command_overrides = {
-    "batch-infer": {
-        "index_path": {"default": "", "required": False},
-        "index_rate": {"default": 0.75, "required": False},
-    },
-    "extract": {"cpu_cores": {"default": 2, "required": False}},
-    "preprocess": {"cpu_cores": {"default": 2, "required": False}},
-    "tts": {
-        "tts_file": {"default": "", "required": False},
-        "tts_text": {"default": "", "required": False},
-        "tts_voice": {"default": "en-US-AnaNeural", "required": False},
-        "output_rvc_path": {"default": "", "required": False},
-        "pth_path": {"default": "", "required": False},
-        "index_path": {"default": "", "required": False},
-        "index_rate": {"default": 0.75, "required": False},
-    },
-    "train": {"save_every_epoch": {"default": 10, "required": True}},
-    "infer": {
-        "index_path": {"default": "", "required": False},
-        "index_rate": {"default": 0.75, "required": False},
-    },
-}
-for name, command in engine.cli.commands.items():
-    if name == "audio-analyzer":
-        continue  # The app also accepts an output plot path.
-    command = copy.copy(command)
-    command.params = [copy.copy(param) for param in command.params]
-    for param in command.params:
-        for key, value in command_overrides.get(name, {}).get(param.name, {}).items():
-            setattr(param, key, value)
-    cli.add_command(command, name)
-
-
 @cli.command()
 def menu():
     """Launch the interactive terminal menu."""
@@ -566,90 +492,6 @@ def uvr(**kwargs):
     try:
         result = run_uvr_script(**kwargs)
         click.echo(result)
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@cli.command(name="model-info")
-@click.option("--pth-path", required=True, help="Path to .pth model file.")
-def model_info_alias(**kwargs):
-    """Alias for model-information."""
-    try:
-        run_model_information_script(kwargs["pth_path"])
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@cli.command(name="audio-analyzer")
-@click.option("--input-path", required=True, help="Path to input audio file.")
-@click.option(
-    "--save-plot-path",
-    default=os.path.join(logs_path, "audio_analysis.png"),
-    help="Path to save analysis spectrogram.",
-)
-def audio_analyzer(**kwargs):
-    """Analyze an audio file and display information."""
-    try:
-        run_audio_analyzer_script(
-            kwargs["input_path"],
-            kwargs.get("save_plot_path", os.path.join(logs_path, "audio_analysis.png")),
-        )
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@cli.command(name="analyze")
-@click.option("--input-path", required=True, help="Path to input audio file.")
-@click.option(
-    "--save-plot-path",
-    default=os.path.join(logs_path, "audio_analysis.png"),
-    help="Path to save analysis spectrogram.",
-)
-def analyze_alias(**kwargs):
-    """Alias for audio-analyzer."""
-    try:
-        run_audio_analyzer_script(
-            kwargs["input_path"],
-            kwargs.get("save_plot_path", os.path.join(logs_path, "audio_analysis.png")),
-        )
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@cli.command(name="f0-curve")
-@click.option("--input-path", required=True, help="Path to input audio file.")
-@click.option(
-    "--method",
-    type=click.Choice(["crepe", "fcpe", "rmvpe", "swift"]),
-    default="rmvpe",
-    help="Pitch extraction method.",
-)
-@click.option(
-    "--output-image",
-    default=os.path.join(logs_path, "f0_curve.png"),
-    help="Path to save F0 plot PNG.",
-)
-@click.option(
-    "--output-txt",
-    default=os.path.join(logs_path, "f0_curve.txt"),
-    help="Path to save F0 curve text file.",
-)
-def f0_curve(**kwargs):
-    """Extract the F0 curve of an audio file."""
-    try:
-        from rvc.lib.tools.f0_curve import extract_f0_curve
-
-        image_path, txt_path = extract_f0_curve(
-            kwargs["input_path"],
-            kwargs["method"],
-            kwargs["output_image"],
-            kwargs["output_txt"],
-        )
-        click.echo(f"{image_path} {txt_path}")
     except Exception as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
@@ -689,45 +531,10 @@ def clean_command():
     subprocess.run(["node", js_path, "clean"], cwd=current_script_directory)
 
 
-@cli.command(name="downgrade-torch")
-@click.option(
-    "--cuda",
-    default="cu126",
-    help="CUDA wheel tag for PyTorch download (default: cu126).",
-)
-@click.option(
-    "--force",
-    is_flag=True,
-    help="Force downgrade to PyTorch 2.7.1 regardless of detected GPU.",
-)
-def downgrade_torch_command(cuda, force):
-    """Downgrade PyTorch to 2.7.1 for older NVIDIA GPUs (GTX, P104-100, Pascal/Maxwell/Volta)."""
-    from rvc.lib.tools.gpu_checker import (
-        check_torch_compatibility,
-        downgrade_torch,
-        is_legacy_nvidia_gpu,
-    )
-
-    legacy = is_legacy_nvidia_gpu()
-    compat, msg, _ = check_torch_compatibility()
-    if not force and compat and not legacy:
-        click.echo(
-            f"Your GPU is modern and current PyTorch is already compatible ({msg}). Use --force to override."
-        )
-        return
-
-    click.echo("Starting PyTorch downgrade for legacy GPU compatibility...")
-    success = downgrade_torch(cuda_tag=cuda)
-    if success:
-        click.echo("PyTorch downgrade completed successfully.")
-    else:
-        click.echo("PyTorch downgrade failed.", err=True)
-        sys.exit(1)
-
-
-def main():
-    cli()
-
-
 if __name__ == "__main__":
-    main()
+    args = sys.argv[1:]
+    if args and args[0] not in cli.commands and args[0] != "--version":
+        aliases = {"model-info": "model-information", "analyze": "audio-analyzer"}
+        args[0] = aliases.get(args[0], args[0])
+        launch_cli(*args)
+    cli()

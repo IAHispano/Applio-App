@@ -79,13 +79,5 @@ pub fn resolve(content: &str, platform: &str, policy: &TorchPolicy) -> Result<St
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    if policy.legacy {
-        let content = Regex::new(r"torch==\d+\.\d+\.\d+")?.replace_all(&content, "torch==2.7.1");
-        let content =
-            Regex::new(r"torchaudio==\d+\.\d+\.\d+")?.replace_all(&content, "torchaudio==2.7.1");
-        return Ok(Regex::new(r"torchvision(?:>=|==)\d+\.\d+\.\d+")?
-            .replace_all(&content, "torchvision==0.22.1")
-            .into_owned());
-    }
     Ok(content)
 }

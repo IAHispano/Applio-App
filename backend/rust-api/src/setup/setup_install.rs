@@ -1195,66 +1195,12 @@ pub(crate) async fn install(
     }
     if policy.amd {
         amd(engine, id, &python, uv.as_deref(), &hardware, token).await?;
-    } else if policy.legacy {
-        run(
-            engine,
-            id,
-            &python.command(
-                &engine.runtime,
-                [
-                    "-m",
-                    "pip",
-                    "uninstall",
-                    "-y",
-                    "torch",
-                    "torchvision",
-                    "torchaudio",
-                ],
-            )?,
-            token,
-            600,
-        )
-        .await?;
-        let index = index.unwrap_or_else(|| "https://download.pytorch.org/whl/cu126".into());
-        run(
-            engine,
-            id,
-            &python.command(
-                &engine.runtime,
-                vec![
-                    "-m".into(),
-                    "pip".into(),
-                    "install".into(),
-                    "--no-cache-dir".into(),
-                    "torch==2.7.1".into(),
-                    "torchvision==0.22.1".into(),
-                    "torchaudio==2.7.1".into(),
-                    "--extra-index-url".into(),
-                    index,
-                ],
-            )?,
-            token,
-            7200,
-        )
-        .await?;
     }
     engine.jobs.stage(id, "Downloading models…", None, None);
-    let script = engine
-        .runtime
-        .code
-        .join("backend/python/downloads/prerequisites.py");
     run(
         engine,
         id,
-        &python.command(
-            &engine.runtime,
-            vec![
-                script.into_os_string(),
-                "--pretraineds-hifigan".into(),
-                "--models".into(),
-                "--exe".into(),
-            ],
-        )?,
+        &engine.runtime.native_command(["prerequisites"])?,
         token,
         3600,
     )
@@ -1356,9 +1302,9 @@ mod tests {
     #[test]
     fn uv_downloads_use_resilient_defaults_and_preserve_overrides() {
         let root = tempfile::tempdir().unwrap();
-        let backend = root.path().join("backend/applio/rvc/configs");
+        let backend = root.path().join("backend/applio");
         std::fs::create_dir_all(&backend).unwrap();
-        std::fs::write(backend.join("config.py"), "").unwrap();
+        std::fs::write(backend.join("requirements-engine.txt"), "").unwrap();
         std::fs::create_dir_all(root.path().join("assets")).unwrap();
         std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
         let config = crate::ApiConfig {

@@ -114,7 +114,7 @@ impl PackageProbe {
             Err(error) => {
                 stop.cancel();
                 let _ = probe.await;
-                return Err(error).context("Python engine dependency check timed out");
+                return Err(error).context("Engine dependency check timed out");
             }
         };
         // Cancellation must never become a cached environment failure.
@@ -141,7 +141,7 @@ impl Readiness for RuntimeReadiness {
             if self.bypass {
                 return Ok(());
             }
-            let spec = self.runtime.python_command(["-c", ENGINE_PROBE])?;
+            let spec = self.runtime.native_command(["--version"])?;
             let result = self
                 .runtime
                 .package_probe
@@ -177,7 +177,6 @@ impl JobResult {
 #[derive(Default)]
 pub struct EngineOptions {
     pub no_env: bool,
-    pub realtime_port: Option<u16>,
 }
 pub(crate) struct SourceUpdate {
     engine: Arc<NativeEngine>,
@@ -216,7 +215,6 @@ impl NativeEngine {
             readiness,
             EngineOptions {
                 no_env: std::env::var("APPLIO_NO_ENV").as_deref() == Ok("1"),
-                realtime_port: None,
             },
         )
     }
@@ -228,7 +226,7 @@ impl NativeEngine {
         crate::plugin_routes::recover(&runtime.data.join("plugins/installed"))?;
         let jobs = JobStore::open(runtime.config_dir.join("jobs.json"))?;
         let worker = InferenceWorker::new(runtime.worker_command()?);
-        let realtime = crate::realtime::Realtime::new(runtime.clone(), options.realtime_port);
+        let realtime = crate::realtime::Realtime::new(runtime.clone());
         Ok(Arc::new(Self {
             instance_id: uuid::Uuid::new_v4().to_string(),
             runtime,
@@ -353,7 +351,7 @@ impl NativeEngine {
     }
 
     /// Non-job work such as speculative model preloading still belongs to the
-    /// engine lifecycle, so closing the app cannot orphan a Python operation.
+    /// engine lifecycle, so closing the app cannot orphan a worker.
     pub async fn spawn_background(
         &self,
         work: impl Future<Output = ()> + Send + 'static,
@@ -470,7 +468,7 @@ impl NativeEngine {
         self.request_shutdown();
         let (realtime, worker) = tokio::join!(self.realtime.stop(), self.worker.stop());
         let mut tasks = std::mem::take(&mut *self.tasks.lock().await);
-        if tokio::time::timeout(Duration::from_secs(10), async {
+        if tokio::time::timeout(Duration::from_secs(130), async {
             while tasks.join_next().await.is_some() {}
         })
         .await
@@ -493,24 +491,13 @@ pub(crate) const ENGINE_PROBE: &str = r#"
 import sys, os
 if sys.version_info[:2] not in ((3, 11), (3, 12)):
     raise RuntimeError('Python 3.11 or 3.12 is required')
-# Existing installations must repair their dependencies after the TTS upgrade.
-from edge_tts.drm import generate_sec_ms_gec_v2
-import torch, uvicorn, librosa
-version = getattr(torch, '__version__', '')
-legacy = broken = False
-gpu = ''
-if os.environ.get('APPLIO_PROBE_SKIP_GPU') != '1' and torch.cuda.is_available():
-    try:
-        for index in range(torch.cuda.device_count()):
-            gpu = torch.cuda.get_device_name(index)
-            if not getattr(torch.version, 'hip', None) and not any(name in gpu.upper() for name in ('AMD', 'RADEON')):
-                major, minor = torch.cuda.get_device_capability(index)
-                legacy = legacy or (major + minor / 10 < 7.5)
-            torch.zeros(1, device=f'cuda:{index}')
-    except Exception as error:
-        broken = legacy or 'no kernel image' in str(error) or 'CUDA error' in str(error)
-if (legacy or broken) and not version.startswith('2.7.'):
-    raise RuntimeError(f'torch {version} is incompatible with older GPU {gpu}; run Install/Repair for PyTorch 2.7.1 (cu126)')
+import torch, onnxruntime, soundfile
+version = torch.__version__
+if version.split('+')[0] != '2.11.0':
+    raise RuntimeError(f'Native engine requires LibTorch 2.11.0, found {version}. Run Install/Repair.')
+if os.environ.get("APPLIO_PROBE_SKIP_GPU") != "1" and torch.cuda.is_available():
+    for index in range(torch.cuda.device_count()):
+        torch.zeros(1, device=f"cuda:{index}")
 print(f'OK|{version}')
 "#;
 

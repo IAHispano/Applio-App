@@ -157,7 +157,7 @@ pub(crate) async fn compute(
             ("rust", "Rust API"),
             ("web", "Web interface build"),
             ("python", "Python (3.11 / 3.12)"),
-            ("engine", "Engine packages (torch, uvicorn, librosa)"),
+            ("engine", "LibTorch / ONNX Runtime"),
             ("ffmpeg", "ffmpeg"),
             ("models", "Voice models"),
         ]
@@ -229,7 +229,7 @@ pub(crate) async fn compute(
     };
     checks.push(Check::new(
         "engine",
-        "Engine packages (torch, uvicorn, librosa)",
+        "LibTorch / ONNX Runtime",
         if packages { "ok" } else { "missing" },
         detail,
     ));
@@ -372,22 +372,7 @@ async fn prerequisites(State(state): State<Arc<Setup>>) -> Accepted {
             json!({"setup":"prerequisites"}),
             Some(Resource::Gpu),
             move |engine, job, token| async move {
-                let python = python_runtime::find(&engine.runtime, &token).await;
-                let script = engine
-                    .runtime
-                    .code
-                    .join("backend/python/downloads/prerequisites.py");
-                let args = vec![
-                    script.into_os_string(),
-                    "--pretraineds-hifigan".into(),
-                    "--models".into(),
-                    "--exe".into(),
-                ];
-                let spec = if let Some(python) = python {
-                    python.command(&engine.runtime, args)?
-                } else {
-                    engine.runtime.python_command(args)?
-                };
+                let spec = engine.runtime.native_command(["prerequisites"])?;
                 engine
                     .jobs
                     .stage(&job.id, "Downloading models…", None, None);

@@ -5,3 +5,9 @@
 # App integrations
 pypresence==4.6.2
 yt-dlp==2026.8.19
+click==8.1.8
+numpy==2.4.6; python_version >= "3.12"
+numpy==2.3.5; python_version < "3.12"
+soundfile==0.14.0
+tensorboard==2.21.0
+onnxruntime-gpu==1.22.0; sys_platform == "win32"

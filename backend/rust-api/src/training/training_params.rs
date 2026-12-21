@@ -4,7 +4,7 @@ use crate::{
     processing_routes::string,
 };
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::Path, sync::OnceLock};
+use std::{collections::HashMap, sync::OnceLock};
 pub fn cores() -> usize {
     std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -36,9 +36,6 @@ fn number(params: &Value, key: &str) -> String {
         .map(str::to_owned)
         .unwrap_or_else(|| params[key].to_string())
 }
-fn boolean(params: &Value, key: &str) -> String {
-    if params[key] == true { "True" } else { "False" }.into()
-}
 // JavaScript toFixed(1) rounds the exact stored binary float, not value*10
 // rounded as another binary float (e.g. 1.15 -> 1.1, 1.25 -> 1.3).
 fn fixed_one(value: f64) -> String {
@@ -60,66 +57,100 @@ fn fixed_one(value: f64) -> String {
     };
     format!("{}.{}", rounded / 10, rounded % 10)
 }
-pub fn preprocess(params: &Value, logs: &Path) -> Vec<String> {
-    vec![
-        "rvc/train/preprocess/preprocess.py".into(),
-        logs.join(string(params, "modelName"))
-            .to_string_lossy()
-            .into_owned(),
-        string(params, "datasetPath"),
-        string(params, "sampleRate"),
-        number(params, "cpuCores"),
-        string(params, "cutPreprocess"),
-        boolean(params, "processEffects"),
-        fixed_one(params["chunkLen"].as_f64().unwrap_or_default()),
-        fixed_one(params["overlapLen"].as_f64().unwrap_or_default()),
-        string(params, "normalizationMode"),
-    ]
-}
-pub fn extract(params: &Value, logs: &Path) -> Vec<String> {
-    vec![
-        "rvc/train/extract/extract.py".into(),
-        logs.join(string(params, "modelName"))
-            .to_string_lossy()
-            .into_owned(),
-        string(params, "f0Method"),
-        number(params, "cpuCores"),
-        string(params, "gpu"),
-        string(params, "sampleRate"),
-        string(params, "embedderModel"),
-        params["embedderModelCustom"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("None")
-            .into(),
-        number(params, "includeMutes"),
-    ]
-}
-pub fn train(params: &Value, pretrained: &[String; 2]) -> Vec<String> {
-    vec![
-        "rvc/train/train.py".into(),
+fn args(command: &str, params: &Value, fields: &[(&str, &str)]) -> Vec<String> {
+    let mut args = vec![
+        command.into(),
+        "--model-name".into(),
         string(params, "modelName"),
-        number(params, "saveEveryEpoch"),
-        number(params, "totalEpoch"),
-        pretrained[0].clone(),
-        pretrained[1].clone(),
-        string(params, "gpu"),
-        number(params, "batchSize"),
-        string(params, "sampleRate"),
-        boolean(params, "saveOnlyLatest"),
-        boolean(params, "saveEveryWeights"),
-        boolean(params, "cacheDataInGpu"),
-        boolean(params, "cleanup"),
-        string(params, "vocoder"),
-        boolean(params, "checkpointing"),
-    ]
+    ];
+    for &(key, flag) in fields {
+        if params[key].is_boolean() {
+            if params[key] == true {
+                args.push(flag.into());
+            }
+        } else if !params[key].is_null() {
+            args.extend([flag.into(), number(params, key)]);
+        }
+    }
+    args
 }
-pub fn index(params: &Value, logs: &Path) -> Vec<String> {
-    vec![
-        "rvc/train/process/extract_index.py".into(),
-        logs.join(string(params, "modelName"))
-            .to_string_lossy()
-            .into_owned(),
-        string(params, "indexAlgorithm"),
-    ]
+pub fn preprocess(p: &Value) -> Vec<String> {
+    let mut a = args(
+        "preprocess",
+        p,
+        &[
+            ("datasetPath", "--dataset-path"),
+            ("sampleRate", "--sample-rate"),
+            ("cpuCores", "--cpu-cores"),
+            ("cutPreprocess", "--cut-preprocess"),
+            ("processEffects", "--process-effects"),
+            ("normalizationMode", "--normalization-mode"),
+        ],
+    );
+    for (field, flag) in [("chunkLen", "--chunk-len"), ("overlapLen", "--overlap-len")] {
+        a.extend([
+            flag.into(),
+            fixed_one(p[field].as_f64().unwrap_or_default()),
+        ]);
+    }
+    a
+}
+pub fn extract(p: &Value) -> Vec<String> {
+    let mut a = args(
+        "extract",
+        p,
+        &[
+            ("f0Method", "--f0-method"),
+            ("cpuCores", "--cpu-cores"),
+            ("gpu", "--gpu"),
+            ("sampleRate", "--sample-rate"),
+            ("embedderModel", "--embedder-model"),
+            ("includeMutes", "--include-mutes"),
+        ],
+    );
+    if p["embedderModel"] == "custom" {
+        a.extend([
+            "--embedder-model-custom".into(),
+            string(p, "embedderModelCustom"),
+        ]);
+    }
+    a
+}
+pub fn train(p: &Value, pretrained: &[String; 2]) -> Vec<String> {
+    let mut a = args(
+        "train",
+        p,
+        &[
+            ("saveEveryEpoch", "--save-every-epoch"),
+            ("totalEpoch", "--total-epoch"),
+            ("gpu", "--gpu"),
+            ("batchSize", "--batch-size"),
+            ("sampleRate", "--sample-rate"),
+            ("saveOnlyLatest", "--save-only-latest"),
+            ("cacheDataInGpu", "--cache-data-in-gpu"),
+            ("cleanup", "--cleanup"),
+            ("vocoder", "--vocoder"),
+            ("checkpointing", "--checkpointing"),
+        ],
+    );
+    // The scheduler runs indexing separately and owns the training stop pipe.
+    a.extend(["--no-index".into(), "--stop-on-stdin".into()]);
+    if p["saveEveryWeights"] != true {
+        a.push("--no-save-every-weights".into());
+    }
+    if pretrained[0].is_empty() {
+        a.push("--no-pretrained".into());
+    } else {
+        a.extend([
+            "--custom-pretrained".into(),
+            "--g-pretrained-path".into(),
+            pretrained[0].clone(),
+            "--d-pretrained-path".into(),
+            pretrained[1].clone(),
+        ]);
+    }
+    a
+}
+pub fn index(p: &Value) -> Vec<String> {
+    args("index", p, &[("indexAlgorithm", "--index-algorithm")])
 }

@@ -138,7 +138,6 @@ pub fn legacy_nvidia(devices: &[Nvidia]) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TorchPolicy {
     pub cuda: Option<String>,
-    pub legacy: bool,
     pub amd: bool,
 }
 pub fn torch_policy(
@@ -151,7 +150,6 @@ pub fn torch_policy(
     if platform == "win32" && amd {
         return TorchPolicy {
             cuda: None,
-            legacy: false,
             amd: true,
         };
     }
@@ -179,11 +177,7 @@ pub fn torch_policy(
     } else {
         Some("cu128".into())
     };
-    TorchPolicy {
-        legacy: legacy || cuda.as_deref() == Some("cu126"),
-        cuda,
-        amd: false,
-    }
+    TorchPolicy { cuda, amd: false }
 }
 pub fn rocm_installed(venv: &Path) -> bool {
     let library = venv.join("Lib/site-packages/torch/lib");

@@ -65,7 +65,7 @@ impl AppState {
             },
             async move {
                 if let Some((_, mut server)) = server {
-                    if tokio::time::timeout(std::time::Duration::from_secs(25), &mut server)
+                    if tokio::time::timeout(std::time::Duration::from_secs(145), &mut server)
                         .await
                         .is_err()
                     {
@@ -711,7 +711,7 @@ fn main() {
                 .quit_deadline
                 .lock()
                 .unwrap()
-                .is_some_and(|started| started.elapsed() > std::time::Duration::from_secs(30));
+                .is_some_and(|started| started.elapsed() > std::time::Duration::from_secs(150));
             if stalled {
                 return;
             }
@@ -721,10 +721,11 @@ fn main() {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = handle.state::<AppState>();
+                    // Allow the trainer to finish its checkpoint before forcing exit.
                     // Quitting must always finish: stopping talks to child
                     // processes and the OS, and a service that refuses to stop
                     // must not leave the app unquittable.
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), state.stop())
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(150), state.stop())
                         .await;
                     state.stopped.store(true, Ordering::SeqCst);
                     handle.exit(0);

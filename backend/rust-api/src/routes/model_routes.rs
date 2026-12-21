@@ -404,24 +404,17 @@ async fn metadata(state: &Models, path: &Path) -> Result<(Value, bool)> {
                                 bail!("Applio is shutting down");
                             }
                             engine.worker.stop().await?;
-                            let spec = engine.runtime.python_command([
-                                "-c",
-                                INSPECT_CODE,
+                            let spec = engine.runtime.native_command([
+                                "inspect-model",
+                                "--pth-path",
                                 &path_string(path),
+                                "--json",
                             ])?;
                             let result = ManagedProcess::run(&spec, &token, |_, _| {}).await?;
                             result.ensure_success().with_context(|| {
                                 format!("Checkpoint reader fallback after {error}")
                             })?;
-                            let json = result
-                                .stdout
-                                .lines()
-                                .rev()
-                                .find_map(|line| {
-                                    line.split_once("APPLIO_JSON:").map(|(_, json)| json)
-                                })
-                                .context("Checkpoint reader did not report metadata")?;
-                            serde_json::from_str(json)?
+                            serde_json::from_str::<Value>(&result.stdout)?["result"].take()
                         }
                     };
                     Ok(value)
@@ -765,7 +758,7 @@ async fn remove(
     state.cache.invalidate(&removed);
     Ok(Json(json!({"ok":true,"message":format!("Deleted {name}")})))
 }
-const INSPECT_CODE:&str="import sys,json; from rvc.lib.tools.inspect_checkpoint import inspect_checkpoint; print('APPLIO_JSON:'+json.dumps(inspect_checkpoint(sys.argv[1])))";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,7 +780,7 @@ mod tests {
             json!({"logs_dir": logs}).to_string(),
         )
         .unwrap();
-        write(&root.join("backend/applio/rvc/configs/config.py"));
+        write(&root.join("backend/applio/requirements-engine.txt"));
         let runtime = EngineRuntime::open(&crate::ApiConfig {
             code_root: root.into(),
             data_root: root.join("data"),

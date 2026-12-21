@@ -1,6 +1,8 @@
 name: Validate release readiness
 
 on:
+  push:
+    branches: [exp/rust]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,7 +15,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native:
+    name: Native worker and API
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            backend/applio
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: node scripts/check-backend.mjs
+      - run: node scripts/cargo.mjs fmt --all -- --check
+      - run: node scripts/cargo.mjs test --locked -p applio-api --lib
+      - name: Check both native worker handshakes
+        run: |
+          export LD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/torch/lib"
+          for mode in worker realtime-worker; do
+            printf '%s\n' '{"command":"ping","id":"smoke"}' '{"command":"shutdown"}' |
+              backend/applio/target/release/applio "$mode" --device cpu |
+              grep -F '"type":"pong"'
+          done
+
   build:
+    if: github.event_name != 'push'
     name: Build (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -43,6 +82,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install build-time LibTorch
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            python -m pip install torch==2.11.0
+          else
+            python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -51,7 +98,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-tools xvfb dbus-x11
+          sudo apt-get install --no-install-recommends -y libfontconfig1-dev libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-tools xvfb dbus-x11
       - run: pnpm install --frozen-lockfile --prefer-offline
       - name: Check TypeScript
         run: pnpm -r typecheck

@@ -5,19 +5,16 @@
 - `frontend/web`: Next.js/React interface, exported as static files for desktop.
 - `frontend/desktop/src-tauri`: Rust/Tauri shell, native bridge, tray, and updater.
 - `backend/rust-api`: Axum API, job scheduling, process management, and setup.
-- `backend/python`: adapters and workers for the Python engine.
-- `backend/applio`: pinned upstream Applio submodule containing both the Python
-  engine and the Gradio UI (`app.py`, `tabs/`). It is not an engine-only package.
-  Prefer repository-level adapters for desktop integration; change the pin only
-  when intentionally updating the engine or shared functionality.
+- `backend/python`: desktop audio import and dataset utilities.
+- `backend/applio`: pinned upstream Applio submodule. The Rust engine lives in
+  `backend/src` inside that checkout. Its Gradio interface lives in `frontend`.
+  Prefer repository-level desktop adapters and update the pin intentionally.
 - `assets/ecosystem.json`: official project links. `assets/i18n/languages`:
   translation dictionaries, with `en_US.json` as the key authority.
 
 The desktop execution path is React → same-origin Rust API → scheduler/job →
-managed Python worker or CLI → pinned engine. The Gradio path is
-`backend/applio/app.py` → `tabs/` callbacks → `backend/applio/core.py` → engine.
-The root `core.py` is a separate desktop CLI adapter that loads the pinned core
-and adds app integrations; do not confuse the two files.
+native Applio worker or CLI. The upstream Gradio callbacks call the same Rust
+engine through the Python client. The root `core.py` adds desktop CLI commands.
 
 Production serves exported HTML through `backend/rust-api/src/runtime/web_host.rs`;
 it has no Next.js server. Development uses the rewrites in
@@ -65,15 +62,15 @@ trace their imports and call sites rather than assuming this list is exhaustive.
 
 | Feature | Gradio starting point | Desktop starting points |
 | --- | --- | --- |
-| Conversion and batch | `backend/applio/tabs/inference/inference.py` | `frontend/web/components/InferenceForm.tsx`, `BatchForm.tsx`, `ConversionParameters.tsx`; Rust `routes/processing_routes.rs`, `routes/batch_routes.rs`, `inference/infer_params.rs` |
-| Text to speech | `backend/applio/tabs/tts/tts.py` | `frontend/web/components/TtsForm.tsx`; Rust `routes/processing_routes.rs` and the shared inference contract |
-| Training | `backend/applio/tabs/train/train.py` | `frontend/web/app/train/page.tsx`; Rust `routes/training_routes.rs`, `training/training_params.rs`, `training/training_artifacts.rs` |
-| Realtime | `backend/applio/tabs/realtime/realtime.py`, `backend/applio/tabs/realtime/main.js`, `backend/applio/rvc/realtime/client.py` | `frontend/web/components/RealtimeWorkspace.tsx`, `frontend/web/lib/realtime-*.ts`; Rust `routes/realtime_routes.rs`, `execution/realtime.rs`; `backend/python/realtime/service.py` |
-| Settings and model presets | `backend/applio/tabs/settings/`, inference preset callbacks, `rvc/lib/user_config.py` | `frontend/web/app/settings/page.tsx`, `frontend/web/lib/model-presets.ts`; Rust `routes/settings_routes.rs`, `execution/engine_runtime.rs` |
+| Conversion and batch | `backend/applio/frontend/tabs/inference/inference.py` | `frontend/web/components/InferenceForm.tsx`, `BatchForm.tsx`, `ConversionParameters.tsx`; Rust `routes/processing_routes.rs`, `routes/batch_routes.rs`, `inference/infer_params.rs` |
+| Text to speech | `backend/applio/frontend/tabs/tts/tts.py` | `frontend/web/components/TtsForm.tsx`; Rust `routes/processing_routes.rs` and the shared inference contract |
+| Training | `backend/applio/frontend/tabs/train/train.py` | `frontend/web/app/train/page.tsx`; Rust `routes/training_routes.rs`, `training/training_params.rs`, `training/training_artifacts.rs` |
+| Realtime | `backend/applio/frontend/tabs/realtime/realtime.py`, `backend/applio/frontend/tabs/realtime/main.js`, `backend/applio/backend/src/realtime/driver.rs` | `frontend/web/components/RealtimeWorkspace.tsx`, `frontend/web/lib/realtime-*.ts`; Rust `routes/realtime_routes.rs`, `execution/realtime.rs` |
+| Settings and model presets | `backend/applio/frontend/tabs/settings/`, inference preset callbacks, `backend/src/settings.rs` | `frontend/web/app/settings/page.tsx`, `frontend/web/lib/model-presets.ts`; Rust `routes/settings_routes.rs`, `execution/engine_runtime.rs` |
 
 Rust paths in this table are relative to `backend/rust-api/src`; component
 filenames without a directory share the preceding component's directory.
-The settings row's `rvc/` reference is inside the pinned submodule.
+The settings row's `backend/src/` reference is inside the pinned submodule.
 
 For a shared parameter or behavior change, follow this sequence:
 
@@ -108,16 +105,14 @@ than leaving uncommitted submodule changes that release checks will reject.
   `training/training-schema.json`, and separation uses `routes/uvr-schema.json`.
   The latter two paths are relative to `backend/rust-api/src`. Update the relevant
   schema and serializer with the UI, not just TypeScript types. Preserve the
-  inference `cliOrder`, Python argument names, and training argument formatting.
+  inference `cliOrder`, worker parameter names, and training argument formatting.
 - Desktop conversion defaults live in `frontend/web/lib/useConversionParameters.ts`;
   model presets are persisted through `model-presets.ts` and the settings API.
   Compare these with the Rust schemas and Gradio values whenever defaults change.
-- `backend/python/inference/runtime.py` selects the pinned worker/CLI and applies
-  the optimized adapter. `worker.py` adapts the upstream worker AST and checks its
-  converter import. When updating the submodule, verify these assumptions and
-  the newline-delimited JSON protocol used by Rust `execution/worker.rs`:
-  request IDs, readiness, logs, completion/error messages, and cancellation.
-  Keep heavy ML imports lazy; unrelated utility commands must not load a model.
+- `execution/engine_runtime.rs` resolves the native CLI, library paths and
+  writable data. Verify request IDs, readiness, completion, errors and cancellation
+  in `execution/worker.rs`. Realtime uses ordered JSON headers and binary f32le
+  blocks through `execution/realtime.rs` after the scheduler grants the GPU lease.
 - Long operations return HTTP 202 with `jobId`; observe completion through the
   job API. Keep `execution/jobs.rs`, job routes, `frontend/web/lib/api.ts`,
   `useJob.ts`, and shared job components consistent. Preserve job history,
@@ -126,7 +121,7 @@ than leaving uncommitted submodule changes that release checks will reject.
 - Use `ConfigStore` in Rust `execution/engine_runtime.rs` for desktop settings.
   Preserve template merging, existing user values, atomic writes, and the rule
   that installed package versions are not overridden by saved settings. Gradio
-  uses `backend/applio/rvc/lib/user_config.py`; respect its environment overrides.
+  uses `backend/applio/backend/src/settings.rs`; respect its environment overrides.
 - Installed code, writable data, configuration, and model storage are separate.
   Follow Tauri `src/runtime.rs`, Rust `runtime/app_runtime.rs`, and `EngineRuntime`
   for their resolution. Reuse path validation and model-relative `logs/` aliases;
@@ -167,7 +162,7 @@ affected platforms when available and clearly state what remains untested.
 
 Use Rust `execution/gpu_runtime.rs`, `execution/gpu-devices.json`, and
 `setup/setup_requirements.rs` under `backend/rust-api/src` for GPU policy and
-dependency selection. Compare upstream `rvc/configs/config.py` when changing
+dependency selection. Compare upstream `backend/src/runtime.rs` when changing
 device support; do not duplicate accelerator detection or install a single
 platform's Torch/ONNX dependencies unconditionally.
 

@@ -2,7 +2,7 @@
 use crate::{
     engine::{JobResult, NativeEngine},
     jobs::{Job, JobType},
-    process::{json_result, ManagedProcess},
+    process::ManagedProcess,
     processing_routes::{accepted, path_string, string, Accepted, Error},
     scheduler::Resource,
     training_artifacts as artifacts, training_params as params,
@@ -193,7 +193,7 @@ async fn gpus(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> 
     let spec = state
         .engine
         .runtime
-        .python_command(["-c", include_str!("../training/training-gpu.py")])?;
+        .native_command(["system-info", "--json"])?;
     let result = tokio::time::timeout(
         Duration::from_secs(90),
         ManagedProcess::run(&spec, &state.engine.cancellation_token(), |_, _| {}),
@@ -202,7 +202,29 @@ async fn gpus(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> 
     .map_err(Error::internal)?
     .map_err(Error::internal)?;
     result.ensure_success().map_err(Error::internal)?;
-    let value = json_result(&result.stdout).map_err(Error::internal)?;
+    let info = serde_json::from_str::<Value>(&result.stdout).map_err(Error::internal)?;
+    let mut devices = vec![];
+    let mut names = vec![];
+    let mut ids = vec![];
+    for gpu in info["result"]["gpus"].as_array().into_iter().flatten() {
+        let id = gpu["index"].to_string();
+        let mem = gpu["vram_mib"].as_u64().map(|m| (m + 409) / 1024);
+        let mut name = format!("GPU {id}: {}", string(gpu, "name"));
+        if let Some(m) = mem {
+            name.push_str(&format!(" ({m} GB)"));
+        }
+        names.push(name.clone());
+        devices.push(json!({"id":id,"name":name,"mem":mem}));
+        ids.push(id);
+    }
+    let mut gpus = devices.clone();
+    if ids.len() > 1 {
+        let id = ids.join("-");
+        gpus.push(json!({"id":id,"name":format!("All GPUs ({id})")}));
+    }
+    gpus.push(json!({"id":"-","name":"CPU"}));
+    let value =
+        json!({"count":devices.len(),"info":names.join("\n"),"gpus":gpus,"devices":devices});
     *cache = Some((tokio::time::Instant::now(), value.clone()));
     Ok(Json(value))
 }
@@ -578,7 +600,7 @@ fn progress(engine: &NativeEngine, id: &str, line: &str, total: u64) {
         return;
     };
     let percent = if let Some(batch) = BATCH
-        .get_or_init(|| Regex::new(r"(?i)batch\s*=\s*(\d+)\s*/\s*(\d+)").unwrap())
+        .get_or_init(|| Regex::new(r"(?i)(?:batch\s*=|\d+%)\s*(\d+)\s*/\s*(\d+)").unwrap())
         .captures(line)
     {
         let done = batch[1].parse::<f64>().unwrap_or_default();
@@ -599,12 +621,11 @@ async fn step(
     job: &Job,
     token: &CancellationToken,
     args: Vec<String>,
-    expected: &str,
     stage: &str,
     total_epochs: Option<u64>,
 ) -> Result<String> {
     engine.jobs.stage(&job.id, stage, None, None);
-    let spec = engine.runtime.python_command(args)?;
+    let spec = engine.runtime.native_command(args)?;
     let result = ManagedProcess::run(&spec, token, |_, line| {
         engine.jobs.log(&job.id, line);
         if let Some(total) = total_epochs {
@@ -612,9 +633,7 @@ async fn step(
         }
     })
     .await?;
-    if (!result.success && result.code != Some(2333333))
-        || !expected.is_empty() && !result.stdout.contains(expected)
-    {
+    if !result.success {
         let tail = if result.stderr.trim().is_empty() {
             result.stdout.trim()
         } else {
@@ -682,13 +701,12 @@ async fn pretrained(
                 job,
                 token,
                 vec![
-                    "backend/python/downloads/prerequisites.py".into(),
+                    "pretrained".into(),
                     "--vocoder".into(),
                     vocoder.clone(),
                     "--sample-rate".into(),
                     rate.clone(),
                 ],
-                "Prerequisites installed successfully.",
                 "Downloading models…",
                 None,
             )
@@ -734,13 +752,11 @@ async fn run(
                 .jobs
                 .log(&job.id, ">>> [1/4] Preprocessing Dataset...");
         }
-        let expected = format!("Model {name} preprocessed successfully.");
         let stdout = step(
             &engine,
             &job,
             &token,
-            params::preprocess(&p, &engine.runtime.logs),
-            &expected,
+            params::preprocess(&p),
             "Preprocessing dataset…",
             None,
         )
@@ -751,13 +767,11 @@ async fn run(
         if pipeline {
             engine.jobs.log(&job.id, ">>> [2/4] Extracting Features...");
         }
-        let expected = format!("Model {name} extracted successfully.");
         let stdout = step(
             &engine,
             &job,
             &token,
-            params::extract(&p, &engine.runtime.logs),
-            &expected,
+            params::extract(&p),
             "Extracting features…",
             None,
         )
@@ -785,7 +799,6 @@ async fn run(
             &job,
             &token,
             params::train(&p, &pretrains),
-            &format!("Model {name} trained successfully."),
             "Training model…",
             Some(epochs),
         )
@@ -816,8 +829,7 @@ async fn run(
             &engine,
             &job,
             &token,
-            params::index(&p, &engine.runtime.logs),
-            "",
+            params::index(&p),
             "Generating index…",
             None,
         )
@@ -895,15 +907,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, source) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/requirements-engine.txt", ""),
             (
-                "backend/applio/rvc/train/train.py",
+                "backend/applio/train.py",
                 r#"
 import os
 import sys
 from pathlib import Path
 
-name = sys.argv[1]
+assert "--stop-on-stdin" in sys.argv and "--no-index" in sys.argv
+name = sys.argv[sys.argv.index("--model-name")+1]
 directory = Path(os.environ["APPLIO_LOGS_DIR"]) / name
 directory.mkdir(exist_ok=True)
 for filename in [f"{name}_1e_9s.pth", f"{name}_2e_18s.pth", "G_18.pth"]:
@@ -912,12 +925,13 @@ print(f"Model {name} trained successfully.")
 "#,
             ),
             (
-                "backend/applio/rvc/train/process/extract_index.py",
+                "backend/applio/index.py",
                 r#"
 import sys
 from pathlib import Path
 
-directory = Path(sys.argv[1])
+import os
+directory = Path(os.environ["APPLIO_LOGS_DIR"]) / sys.argv[sys.argv.index("--model-name")+1]
 (directory / f"{directory.name}.index").write_bytes(b"index")
 "#,
             ),
@@ -943,6 +957,11 @@ directory = Path(sys.argv[1])
         .unwrap();
         let params = json!({"modelName": "test-voice", "totalEpoch": 2, "indexAlgorithm": "Auto"});
         let job = engine.jobs.create(JobType::Train, params.clone()).unwrap();
+        progress(&engine, &job.id, "epoch=1  50% 1/2 [00:01<00:01] step=1", 2);
+        assert_eq!(
+            engine.jobs.public_job(&job.id, None, None).unwrap()["progress"],
+            25.
+        );
         let result = run(
             engine.clone(),
             job,

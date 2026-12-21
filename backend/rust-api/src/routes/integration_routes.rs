@@ -469,7 +469,7 @@ async fn speech(State(engine): State<Arc<NativeEngine>>, request: Request) -> Re
         Ok(params) => params,
         Err((message, param)) => return failure(StatusCode::BAD_REQUEST, message, Some(param)),
     };
-    let voices = match std::fs::read(engine.runtime.backend.join("rvc/lib/tools/tts_voices.json"))
+    let voices = match std::fs::read(engine.runtime.backend.join("assets/tts_voices.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
     {
@@ -709,9 +709,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, value) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/requirements-engine.txt", ""),
             (
-                "backend/applio/rvc/lib/tools/tts.py",
+                "backend/applio/tts.py",
                 r#"
 import argparse, sys, time, wave
 from pathlib import Path
@@ -732,7 +732,7 @@ with wave.open(args.output_tts_path, 'wb') as audio:
 "#,
             ),
             (
-                "backend/applio/rvc/lib/tools/tts_voices.json",
+                "backend/applio/assets/tts_voices.json",
                 r#"[{"ShortName":"en-US-AriaNeural"}]"#,
             ),
         ] {
@@ -752,12 +752,12 @@ with wave.open(args.output_tts_path, 'wb') as audio:
         .unwrap();
         // A protocol stand-in exercises admission, scheduling, output handling
         // and cancellation without importing ML packages or downloading models.
-        let worker = root.path().join("backend/python/inference/runtime.py");
+        let worker = root.path().join("backend/applio/worker.py");
         std::fs::create_dir_all(worker.parent().unwrap()).unwrap();
         std::fs::write(&worker, r#"
 import json, os, sys, time, wave
 from pathlib import Path
-print(json.dumps({'_applio_ipc':True,'type':'ready'}), flush=True)
+print(json.dumps({'type':'ready'}), flush=True)
 for line in sys.stdin:
     request = json.loads(line)
     if request.get('command') == 'model_blender':
@@ -765,7 +765,7 @@ for line in sys.stdin:
         assert Path(request['pth1']).is_file() and Path(request['pth2']).is_file()
         destination = Path(os.environ['APPLIO_LOGS_DIR']) / (request['modelName'] + '.pth')
         destination.write_bytes(b'fixture-model')
-        print(json.dumps({'_applio_ipc':True,'type':'done','id':request['id'],'file':str(destination),'message':'Blended'}), flush=True)
+        print(json.dumps({'type':'done','id':request['id'],'file':str(destination),'message':'Blended'}), flush=True)
         continue
     if request.get('inputPath'):
         assert Path(request['inputPath']).read_bytes().startswith(b'RIFF')
@@ -778,9 +778,9 @@ for line in sys.stdin:
         audio.setsampwidth(2)
         audio.setframerate(16000)
         audio.writeframes(b'\0\0' * 160)
-    print(json.dumps({'_applio_ipc':True,'type':'done','id':request['id'],'outputPath':str(destination),'outputRvcPath':str(destination)}), flush=True)
+    print(json.dumps({'type':'done','id':request['id'],'outputPath':str(destination),'outputRvcPath':str(destination)}), flush=True)
 "#).unwrap();
-        let download_script = root.path().join("backend/python/downloads/model.py");
+        let download_script = root.path().join("backend/applio/download.py");
         std::fs::create_dir_all(download_script.parent().unwrap()).unwrap();
         std::fs::write(
             download_script,

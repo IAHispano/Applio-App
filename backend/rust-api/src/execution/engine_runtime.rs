@@ -1,4 +1,4 @@
-//! Native runtime paths, settings snapshots and Python command construction.
+//! Native runtime paths, settings snapshots and native and optional Python commands.
 //! Writable user content is separate from the read-only installed engine code.
 use crate::{process::CommandSpec, ApiConfig};
 use anyhow::{bail, Context, Result};
@@ -216,7 +216,7 @@ impl EngineRuntime {
         let backend = env("APPLIO_BACKEND_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| code.join("backend/applio"));
-        if !backend.join("rvc/configs/config.py").is_file() {
+        if !backend.join("requirements-engine.txt").is_file() {
             bail!("Applio backend missing. Run: git submodule update --init --recursive");
         }
         let python = python
@@ -261,15 +261,7 @@ impl EngineRuntime {
             .is_some_and(|arg| arg.replace('\\', "/").starts_with("uvr/"));
         if let Some(script) = args.first().and_then(|arg| arg.to_str()) {
             let script = script.replace('\\', "/");
-            if script == "rvc/infer/infer.py" {
-                args[0] = self
-                    .code
-                    .join("backend/python/inference/runtime.py")
-                    .into_os_string();
-                args.insert(1, "infer".into());
-            } else if script.starts_with("rvc/") && script.ends_with(".py") {
-                args[0] = self.backend.join(script).into_os_string();
-            } else if (script.starts_with("backend/python/") || script.starts_with("uvr/"))
+            if (script.starts_with("backend/python/") || script.starts_with("uvr/"))
                 && script.ends_with(".py")
             {
                 args[0] = self.code.join(script).into_os_string();
@@ -373,13 +365,74 @@ impl EngineRuntime {
         }
         Ok(spec)
     }
+    pub fn native_command(
+        &self,
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+    ) -> Result<CommandSpec> {
+        let mut spec = self.python_command(Vec::<String>::new())?;
+        spec.args = args.into_iter().map(Into::into).collect();
+        let name = if cfg!(windows) {
+            "applio.exe"
+        } else {
+            "applio"
+        };
+        spec.program = self.backend.join("target/release").join(name);
+        spec.env
+            .insert("APPLIO_CODE_ROOT".into(), self.backend.clone().into());
+        spec.env.insert(
+            "APPLIO_MODELS_DIR".into(),
+            self.data.join("rvc/models").into(),
+        );
+        // The application can start before setup creates its runtime. Keep
+        // both supported interpreter paths available to the dynamic loader.
+        let venv = self
+            .python
+            .parent()
+            .and_then(Path::parent)
+            .filter(|root| root.join("pyvenv.cfg").is_file())
+            .map(Path::to_owned)
+            .unwrap_or_else(|| self.data.join(".venv"));
+        let dirs = if cfg!(windows) {
+            vec![venv.join("Lib/site-packages")]
+        } else {
+            vec![
+                venv.join("lib/python3.12/site-packages"),
+                venv.join("lib/python3.11/site-packages"),
+            ]
+        };
+        let key = if cfg!(windows) {
+            "PATH"
+        } else if cfg!(target_os = "macos") {
+            "DYLD_LIBRARY_PATH"
+        } else {
+            "LD_LIBRARY_PATH"
+        };
+        let mut paths: Vec<_> = dirs.iter().map(|d| d.join("torch/lib")).collect();
+        if let Some(value) = spec
+            .env
+            .get(OsStr::new(key))
+            .cloned()
+            .or_else(|| self.env(key))
+        {
+            paths.extend(std::env::split_paths(&value));
+        }
+        spec.env.insert(key.into(), std::env::join_paths(paths)?);
+        if let Some(packages) = dirs.iter().find(|p| p.join("torch/lib").is_dir()) {
+            spec.env
+                .insert("APPLIO_PYTHON_PACKAGES".into(), packages.clone().into());
+        }
+        #[cfg(test)]
+        if let Some(command) = spec.args.first().and_then(|a| a.to_str()) {
+            let fixture = self.backend.join(format!("{command}.py"));
+            if fixture.is_file() {
+                spec.program = self.python.clone();
+                spec.args[0] = fixture.into();
+            }
+        }
+        Ok(spec)
+    }
     pub fn worker_command(&self) -> Result<CommandSpec> {
-        self.python_command([
-            self.code
-                .join("backend/python/inference/runtime.py")
-                .into_os_string(),
-            "worker".into(),
-        ])
+        self.native_command(["worker"])
     }
 
     pub fn resolve_user_path(&self, value: &str) -> Result<PathBuf> {
@@ -519,9 +572,9 @@ mod tests {
     #[test]
     fn python_commands_enforce_safe_checkpoint_loading_after_environment_merging() {
         let root = tempfile::tempdir().unwrap();
-        let backend = root.path().join("backend/applio/rvc/configs");
+        let backend = root.path().join("backend/applio");
         std::fs::create_dir_all(&backend).unwrap();
-        std::fs::write(backend.join("config.py"), "").unwrap();
+        std::fs::write(backend.join("requirements-engine.txt"), "").unwrap();
         std::fs::create_dir_all(root.path().join("assets")).unwrap();
         std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
         let config = ApiConfig {

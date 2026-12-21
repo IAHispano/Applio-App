@@ -8,10 +8,49 @@ Voice conversion, realtime voice changing, speech synthesis, and model training 
 
 Download a build for Windows, macOS, or Linux. Open Applio, select **Install / Repair**, and add a voice model to get started.
 
+## Desktop engine
+
+The Tauri shell and local Rust API run the pinned [Applio](https://github.com/IAHispano/Applio)
+engine. Conversion reuses a loaded worker. Realtime audio travels over private
+binary pipes between the API and the engine. The interface uses React.
+Install / Repair manages the native libraries and Python tools for optional features.
+
+<details>
+<summary>Desktop CPU benchmarks</summary>
+
+Measured through the local HTTP and WebSocket APIs on Linux with a Ryzen 5 5600,
+four CPU threads, and GPU acceleration disabled. The baseline was Applio App
+`94324726`. The Rust worker came from the Linux package with Applio `f02411a`.
+Both used the same Rust225 checkpoint, ContentVec, and no retrieval index.
+Lower times are better.
+
+| Workload | Python worker | Rust worker |
+| --- | ---: | ---: |
+| First conversion, 2.04 s clip | 8.14 s | 2.16 s |
+| Same clip, median of four warm conversions | 2.85 s | 1.00 s |
+| Five different clips, total after warmup | 20.35 s | 11.74 s |
+| Realtime RMVPE, median per 250 ms block | 298 ms | 287 ms |
+| Realtime SWIFT, median per 250 ms block | 208 ms | 198 ms |
+
+Conversion used RMVPE. The five 48 kHz output pairs matched in length and
+differed by up to 1.0 dB in RMS level. Magnitude spectrogram cosine similarity
+was 0.960–0.977 (1,024-sample window, 256-sample hop). These checks do not
+establish perceptual equivalence.
+
+Realtime measurements cover the last ten of twelve mono 48 kHz blocks with
+500 ms of history and 50 ms of overlap. Only SWIFT met the 250 ms budget on
+this CPU. Microphone, speaker and browser latency are excluded.
+
+</details>
+
 ## Development
 
 Requires Git, Node.js 22+, pnpm 11, stable Rust, Python 3.12, FFmpeg,
 and the platform's Tauri prerequisites (MSVC C++ tools and WebView2 on Windows).
+Activate a Python 3.12 build environment with PyTorch 2.11.0 for LibTorch.
+On Linux and Windows, install it with
+`python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu`.
+On Apple Silicon, omit the index option. Intel macOS lacks a compatible wheel.
 
 ```bash
 git clone --recurse-submodules https://github.com/IAHispano/Applio-App.git
@@ -20,7 +59,8 @@ pnpm install
 pnpm desktop:dev
 ```
 
-Use `pnpm dev` for the browser UI, `pnpm check` for regression checks,
+Run `pnpm backend:init` after switching branches to sync the pinned engine.
+Use `pnpm dev` for the browser UI, `node scripts/cargo.mjs test --locked -p applio-api --lib` for API tests,
 `pnpm typecheck` to check types, and `pnpm format:check` to check formatting.
 
 Build installers with `pnpm build:win`, `pnpm build:mac`, or `pnpm build:linux`

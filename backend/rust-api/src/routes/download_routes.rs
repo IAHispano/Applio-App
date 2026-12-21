@@ -119,7 +119,7 @@ async fn model(State(engine): State<Arc<NativeEngine>>, request: Request) -> Acc
     let input = uploads::parse(request, &engine.runtime.uploads, &[]).await?;
     let body: Model = serde_json::from_value(input.body.clone())
         .map_err(|_| Error::input("Invalid params (modelLink must be a URL)"))?;
-    // Python supports model hosting providers, but never non-web URI schemes.
+    // Desktop downloads only accept web URLs, never local paths.
     download::http_url(&body.model_link).map_err(Error::input)?;
     let params = json!({"modelLink":body.model_link});
     let job = engine
@@ -128,9 +128,11 @@ async fn model(State(engine): State<Arc<NativeEngine>>, request: Request) -> Acc
             params,
             Some(Resource::ModelDownload),
             move |engine, job, token| async move {
-                let spec = engine
-                    .runtime
-                    .python_command(["backend/python/downloads/model.py", &body.model_link])?;
+                let spec = engine.runtime.native_command([
+                    "download",
+                    "--model-link",
+                    &body.model_link,
+                ])?;
                 let mut last = 0.;
                 static PERCENT: OnceLock<Regex> = OnceLock::new();
                 let percent = PERCENT.get_or_init(|| Regex::new(r"(\d{1,3})%\s*\|").unwrap());
@@ -149,9 +151,6 @@ async fn model(State(engine): State<Arc<NativeEngine>>, request: Request) -> Acc
                 })
                 .await?;
                 output.ensure_success()?;
-                if !output.stdout.contains("Model downloaded successfully.") {
-                    bail!("Model download did not report success.");
-                }
                 engine.jobs.progress(&job.id, 100.);
                 Ok(JobResult::new(
                     json!({"message":"Model downloaded successfully."}),

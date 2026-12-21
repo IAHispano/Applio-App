@@ -155,14 +155,14 @@ pub(crate) async fn cli(
         bail!("Stopped by user");
     }
     engine.worker.stop().await?;
-    let spec = engine.runtime.python_command(args)?;
+    let spec = engine.runtime.native_command(args)?;
     let result = ManagedProcess::run(&spec, token, |_, line| log(engine, id, line, stdout)).await?;
     result.ensure_success()?;
     Ok(result.stdout)
 }
 pub(crate) fn infer_cli(params: &Value, input: &Path, output: &Path) -> Vec<String> {
     let mut args = vec![
-        "rvc/infer/infer.py".into(),
+        "infer".into(),
         "--input-path".into(),
         path_string(input),
         "--output-path".into(),
@@ -222,7 +222,7 @@ async fn convert(
     ).await;
     match response {
         Ok(response) => Ok(response),
-        Err(error) if speech && error.is::<crate::worker::WorkerTaskError>() => Err(error),
+        Err(error) if error.is::<crate::worker::WorkerTaskError>() => Err(error),
         Err(error) => {
             if token.is_cancelled() {
                 bail!("Stopped by user");
@@ -360,8 +360,8 @@ async fn run_tts(
             .await?;
             typed_text.path()
         };
-        let spec = engine.runtime.python_command([
-            "rvc/lib/tools/tts.py".into(),
+        let spec = engine.runtime.native_command([
+            "tts".to_owned(),
             "--tts-file".into(),
             path_string(file),
             "--tts-voice".into(),
@@ -473,16 +473,7 @@ async fn extra_audio(engine: Arc<NativeEngine>, request: Request, f0: bool) -> A
         let txt = output(&engine, "f0_curve", "txt");
         let payload = if f0 { json!({"command":"f0_curve","id":job.id,"inputPath":audio,"method":method,"outputImage":plot,"outputTxt":txt}) } else { json!({"command":"analyze_audio","id":job.id,"inputPath":audio,"plotPath":plot}) };
         let mut stdout = String::new();
-        let response = match engine.worker.request(payload, &token, |line| log(&engine, &job.id, line, &mut stdout)).await {
-            Ok(response) => response,
-            Err(error) => {
-                if token.is_cancelled() { bail!("Stopped by user"); }
-                engine.jobs.log(&job.id, &format!("Worker notice: {error}; running fallback runner..."));
-                let args = if f0 { vec!["rvc/lib/tools/f0_curve.py".into(), "--input-path".into(), path_string(&audio), "--method".into(), method.as_str().unwrap().into(), "--output-image".into(), path_string(&plot), "--output-txt".into(), path_string(&txt)] } else { vec!["-c".into(), "import sys,json; from rvc.lib.tools.analyzer import analyze_audio; info,plot=analyze_audio(sys.argv[1],sys.argv[2]); print('APPLIO_JSON:'+json.dumps({'info':info,'plot':plot}))".into(), path_string(&audio), path_string(&plot)] };
-                let stdout = cli(&engine, &job.id, args, &token, &mut stdout).await?;
-                if f0 { Value::Null } else { parse_json(&stdout)? }
-            }
-        };
+        let response = engine.worker.request(payload, &token, |line| log(&engine, &job.id, line, &mut stdout)).await?;
         let file = final_output(&engine, &plot, "png", &response, &["plot"])?;
         let result = if f0 { if !txt.is_file() { bail!("F0 extraction finished but no curve file was found."); } json!({"curveFile":engine.runtime.repo_relative(&txt)}) } else { json!({"info":response["info"]}) };
         Ok(JobResult::new(result, Some(file)))
@@ -493,14 +484,6 @@ async fn extra_audio(engine: Arc<NativeEngine>, request: Request, f0: bool) -> A
         body["uploadedInputPath"] = json!(path);
     }
     Ok((status, Json(body)))
-}
-fn parse_json(stdout: &str) -> Result<Value> {
-    let line = stdout
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("APPLIO_JSON:"))
-        .context("Python did not report a JSON result")?;
-    Ok(serde_json::from_str(line)?)
 }
 async fn model_info(State(engine): State<Arc<NativeEngine>>, request: Request) -> Accepted {
     let input = uploads::parse(request, &engine.runtime.uploads, &[]).await?;
@@ -520,17 +503,7 @@ async fn model_info(State(engine): State<Arc<NativeEngine>>, request: Request) -
         .require_file(&string(&input.body, "pthPath"))?;
     let job = engine.start_job(JobType::Other, json!({"pthPath":input.body["pthPath"]}), Some(Resource::Gpu), move |engine, job, token| async move {
         let mut stdout = String::new();
-        let metadata = match engine.worker.request(json!({"command":"inspect_model", "id":job.id, "pthPath":model}), &token, |line| log(&engine, &job.id, line, &mut stdout)).await {
-            Ok(response) => response["metadata"].clone(),
-            Err(error) => {
-                if token.is_cancelled() { bail!("Stopped by user"); }
-                engine.jobs.log(&job.id, &format!("Worker notice: {error}; inspecting through CLI runner..."));
-                let result = cli(&engine, &job.id, vec!["rvc/train/process/model_information.py".into(), path_string(&model)], &token, &mut stdout).await?;
-                let mut metadata = serde_json::Map::new();
-                for line in result.lines() { if let Some((key, value)) = line.split_once(':') { metadata.insert(key.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("_"), json!(value.trim())); } }
-                Value::Object(metadata)
-            }
-        };
+        let metadata = engine.worker.request(json!({"command":"inspect_model", "id":job.id, "pthPath":model}), &token, |line| log(&engine, &job.id, line, &mut stdout)).await?["metadata"].clone();
         let name = metadata["model_name"].as_str().map(str::to_owned).unwrap_or_else(|| model.file_name().unwrap_or_default().to_string_lossy().into_owned());
         Ok(JobResult::new(json!({"metadata":metadata,"message":format!("Checkpoint \"{name}\" analyzed successfully.")}), None))
     }).await.map_err(Error::internal)?;
@@ -687,15 +660,7 @@ async fn blender(State(engine): State<Arc<NativeEngine>>, request: Request) -> A
     let job = engine.start_job(JobType::Other, json!({"modelName":name,"pthPath1":models[0],"pthPath2":models[1],"ratio":ratio}), Some(Resource::Gpu), move |engine, job, token| async move {
         engine.jobs.log(&job.id, &format!("Blending into logs/{safe}.pth (ratio {ratio})"));
         let mut stdout = String::new();
-        let response = match engine.worker.request(json!({"command":"model_blender", "id":job.id, "modelName":safe,"pth1":model1,"pth2":model2,"ratio":ratio}), &token, |line| log(&engine, &job.id, line, &mut stdout)).await {
-            Ok(response) => response,
-            Err(error) => {
-                if token.is_cancelled() { bail!("Stopped by user"); }
-                engine.jobs.log(&job.id, &format!("Worker notice: {error}; running model blender through fallback runner..."));
-                let result = cli(&engine, &job.id, vec!["-c".into(), "import sys,json; from rvc.train.process.model_blender import model_blender; r=model_blender(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4])); msg,f=(r if isinstance(r,tuple) else (str(r),None)); print('APPLIO_JSON:'+json.dumps({'message':msg,'file':f}))".into(), safe, path_string(&model1), path_string(&model2), ratio.to_string()], &token, &mut stdout).await?;
-                parse_json(&result)?
-            }
-        };
+        let response = engine.worker.request(json!({"command":"model_blender", "id":job.id, "modelName":safe,"pth1":model1,"pth2":model2,"ratio":ratio}), &token, |line| log(&engine, &job.id, line, &mut stdout)).await?;
         let file = response["file"].as_str().context("Blending finished but no model was reported")?;
         let file = engine.runtime.require_file(file).with_context(|| string(&response, "message"))?;
         let message = string(&response, "message");

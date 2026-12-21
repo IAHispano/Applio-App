@@ -372,12 +372,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let code = root.path();
         std::fs::create_dir_all(code.join("assets/i18n/languages")).unwrap();
-        std::fs::create_dir_all(code.join("backend/applio/rvc/configs")).unwrap();
+        std::fs::create_dir_all(code.join("backend/applio")).unwrap();
         for (path, content) in [
             ("assets/config_template.json", "{}"),
             ("assets/i18n/languages/en_US.json", "{}"),
             ("assets/i18n/languages/es_ES.json", r#"{"Hello":"Hola"}"#),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/requirements-engine.txt", ""),
         ] {
             std::fs::write(code.join(path), content).unwrap();
         }

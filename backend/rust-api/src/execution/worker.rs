@@ -1,4 +1,4 @@
-//! Serial, reusable Python inference worker with the engine's existing JSON
+//! Serial, reusable native inference worker with the engine's existing JSON
 //! protocol. Cancellation, task abortion and idle shutdown own the process tree.
 use crate::process::{CommandSpec, ManagedProcess, ProcessEvent, Stream};
 use anyhow::{bail, Context, Result};
@@ -155,7 +155,7 @@ impl InferenceWorker {
             session.process.send_json(&payload).await?;
             let expected = if command == "warmup" {
                 // Warmup emits logs but has no completion event. A following
-                // ping runs on the same serial Python queue and proves it ended.
+                // ping runs on the same serial worker queue and proves it ended.
                 session.process.send_json(&json!({"command": "ping", "id": id})).await?;
                 "pong"
             } else if command == "ping" { "pong" } else if command == "unload" { "unloaded" } else { "done" };
@@ -257,7 +257,7 @@ fn parse_event(event: ProcessEvent, on_log: &mut impl FnMut(&str)) -> Result<Opt
         ProcessEvent::Line(stream, line) => {
             if stream == Stream::Stdout {
                 if let Ok(message) = serde_json::from_str::<Value>(&line) {
-                    if message["_applio_ipc"] == true {
+                    if message["type"].is_string() {
                         return Ok(Some(message));
                     }
                 }

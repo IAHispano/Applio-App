@@ -55,14 +55,7 @@ pub async fn serve_with_ui(
         let runtime = EngineRuntime::with_environment(&factory_config, None, environment.clone())?;
         let no_env = runtime.env("APPLIO_NO_ENV").is_some_and(|v| v == "1");
         let readiness = Arc::new(RuntimeReadiness::new(runtime.clone(), no_env));
-        NativeEngine::open_with_options(
-            runtime,
-            readiness,
-            EngineOptions {
-                no_env,
-                ..Default::default()
-            },
-        )
+        NativeEngine::open_with_options(runtime, readiness, EngineOptions { no_env })
     })
     .await
 }
@@ -187,7 +180,7 @@ mod tests {
         };
         for (path, content) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/requirements-engine.txt", ""),
             ("frontend/web/out/index.html", "<html></html>"),
         ] {
             let path = config.code_root.join(path);

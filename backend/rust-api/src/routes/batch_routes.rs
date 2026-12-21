@@ -373,6 +373,7 @@ async fn run(
             let conversion: Result<String> = async {
                 let response = match engine.worker.request(json!({"command":"infer","id":job.id,"params":selected,"inputPath":input,"outputPath":wav}),&token,|line| engine.jobs.log(&job.id,line)).await {
                     Ok(response) => response,
+                    Err(error) if error.is::<crate::worker::WorkerTaskError>() => return Err(error),
                     Err(error) => {
                         if token.is_cancelled() { bail!("Stopped by user"); }
                         engine.jobs.log(&job.id,&format!("Worker notice: {error}; falling back to standalone CLI runner..."));

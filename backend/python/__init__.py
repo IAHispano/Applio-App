@@ -1,1 +1,1 @@
-"""App-owned Python tools and adapters for the pinned inference engine."""
+"""Optional desktop audio import and dataset utilities."""

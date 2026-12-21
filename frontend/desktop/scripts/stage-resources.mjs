@@ -28,20 +28,16 @@ function copy(relative, optional = false, filter = () => true) {
       filter(path.relative(root, source).replaceAll("\\", "/")),
   });
 }
-for (const file of [
-  "requirements.txt",
-  "requirements-uvr.txt",
-  "LICENSE",
-  "core.py",
-  "backend/revision.json",
-])
+for (const file of ["requirements.txt", "requirements-uvr.txt", "LICENSE", "backend/revision.json"])
   copy(file);
 copy("package.json");
-copy("backend/applio/core.py");
+const engine = process.platform === "win32" ? "applio.exe" : "applio";
+copy(`backend/applio/target/release/${engine}`);
 copy("backend/applio/requirements-engine.txt");
 copy("backend/applio/LICENSE");
 copy("backend/applio/assets/config_template.json");
-copy("backend/applio/rvc", false, (file) => !file.startsWith("backend/applio/rvc/models/"));
+copy("backend/applio/assets/fixtures");
+copy("backend/applio/assets/tts_voices.json");
 copy("uvr", false, (file) => !/\.(pth|pt|ckpt|onnx)$/.test(file));
 copy("backend/python");
 copy("plugins", true);
@@ -52,7 +48,6 @@ copy(
     !/^assets\/(audios|datasets|curated-datasets|uvr-models)(\/|$)/.test(file) &&
     !/^assets\/(config\.json|demo\.)/.test(file),
 );
-for (const folder of ["mute", "mute_spin", "mute_spin-v2", "reference"]) copy(`logs/${folder}`, true);
 for (const file of ["ffmpeg.exe", "ffprobe.exe", "ffmpeg", "ffprobe"]) copy(file, true);
 copy("frontend/web/out");
 console.log(`Node-free Tauri resources staged at ${destination}`);

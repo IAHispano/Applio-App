@@ -11,7 +11,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = { version = "0.3", features = ["sink"] }
-tokio-tungstenite = "0.28"
 tower-http = { version = "0.6", features = ["cors", "fs"] }
 tower = { version = "0.5", features = ["util"] }
 anyhow = "1"
@@ -39,3 +38,6 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 junction = "1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Registry", "Win32_Security"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.28"
