@@ -77,7 +77,7 @@ pub(crate) fn accepted(job: Job) -> (StatusCode, Json<Value>) {
     (StatusCode::ACCEPTED, Json(json!({"jobId": job.id})))
 }
 pub(crate) async fn ready(engine: &NativeEngine) -> Result<(), Error> {
-    engine.require_ready(false).await.map_err(|e| {
+    engine.require_ready(true).await.map_err(|e| {
         Error(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error": e.to_string()}),

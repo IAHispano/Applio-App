@@ -169,6 +169,7 @@ pub struct EngineRuntime {
     pub data: PathBuf,
     pub config_dir: PathBuf,
     pub backend: PathBuf,
+    worker_binary: PathBuf,
     pub logs: PathBuf,
     pub logs_move_error: Option<String>,
     pub outputs: PathBuf,
@@ -176,6 +177,7 @@ pub struct EngineRuntime {
     pub config: ConfigStore,
     pub environment: std::collections::BTreeMap<OsString, OsString>,
     python: PathBuf,
+    auto_python: bool,
     pub(crate) package_probe: Arc<crate::engine::PackageProbe>,
     pub(crate) toolchain: Arc<crate::gpu_runtime::ToolchainCache>,
 }
@@ -219,6 +221,8 @@ impl EngineRuntime {
         if !backend.join("requirements-engine.txt").is_file() {
             bail!("Applio backend missing. Run: git submodule update --init --recursive");
         }
+        let worker_binary = worker_binary(&backend, &data)?;
+        let auto_python = python.is_none() && env("PYTHON_BIN").is_none();
         let python = python
             .or_else(|| env("PYTHON_BIN").map(PathBuf::from))
             .unwrap_or_else(|| detect_python(&data));
@@ -227,6 +231,7 @@ impl EngineRuntime {
             data,
             config_dir,
             backend,
+            worker_binary,
             logs,
             logs_move_error,
             outputs,
@@ -234,6 +239,7 @@ impl EngineRuntime {
             config: configuration,
             environment,
             python,
+            auto_python,
             package_probe: Arc::default(),
             toolchain: Arc::default(),
         })
@@ -267,17 +273,10 @@ impl EngineRuntime {
                 args[0] = self.code.join(script).into_os_string();
             }
         }
-        let installed = self
-            .data
-            .join(crate::python_runtime::ENV_DIR)
-            .join("bin/python");
-        let python = if crate::python_runtime::INTEL_MAC
-            && installed.is_file()
-            && self.env("PYTHON_BIN").is_none()
-        {
-            &installed
+        let python = if self.auto_python && !self.python.is_absolute() {
+            detect_python(&self.data)
         } else {
-            &self.python
+            self.python.clone()
         };
         let mut spec = CommandSpec::new(python, &self.data).args(args);
         // The AppImage type-2 runtime always exports PYTHONHOME=$APPDIR/usr
@@ -383,12 +382,7 @@ impl EngineRuntime {
     ) -> Result<CommandSpec> {
         let mut spec = self.python_command(Vec::<String>::new())?;
         spec.args = args.into_iter().map(Into::into).collect();
-        let name = if cfg!(windows) {
-            "applio.exe"
-        } else {
-            "applio"
-        };
-        spec.program = self.backend.join("target/release").join(name);
+        let interpreter = std::mem::replace(&mut spec.program, self.worker_binary.clone());
         spec.env
             .insert("APPLIO_CODE_ROOT".into(), self.backend.clone().into());
         spec.env.insert(
@@ -397,8 +391,7 @@ impl EngineRuntime {
         );
         // The application can start before setup creates its runtime. Keep
         // both supported interpreter paths available to the dynamic loader.
-        let venv = self
-            .python
+        let venv = interpreter
             .parent()
             .and_then(Path::parent)
             .filter(|root| {
@@ -437,6 +430,22 @@ impl EngineRuntime {
         if let Some(packages) = dirs.iter().find(|p| p.join("torch/lib").is_dir()) {
             spec.env
                 .insert("APPLIO_PYTHON_PACKAGES".into(), packages.clone().into());
+        }
+        if spec
+            .args
+            .first()
+            .is_some_and(|arg| arg == "realtime-worker")
+            && self.env("OMP_NUM_THREADS").is_none()
+            && self.env("MKL_NUM_THREADS").is_none()
+            && !cfg!(target_os = "macos")
+        {
+            // Reserve a physical core for WebAudio and the host. Larger pools
+            // added jitter for the short, sequential realtime convolutions.
+            let cores = sysinfo::System::physical_core_count().unwrap_or(4);
+            let available = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let threads = realtime_threads(cores, available);
+            spec.env
+                .insert("OMP_NUM_THREADS".into(), threads.to_string().into());
         }
         #[cfg(test)]
         if let Some(command) = spec.args.first().and_then(|a| a.to_str()) {
@@ -563,6 +572,105 @@ fn confined_relative(path: &str) -> Result<PathBuf> {
         }
     }
     Ok(output)
+}
+fn worker_binary(backend: &Path, data: &Path) -> Result<PathBuf> {
+    let binary = backend.join("target/release").join(if cfg!(windows) {
+        "applio.exe"
+    } else {
+        "applio"
+    });
+    #[cfg(target_os = "linux")]
+    {
+        let archive = binary.with_extension("gz");
+        if archive.is_file() {
+            let revision = read_object(
+                &backend
+                    .parent()
+                    .context("Missing backend directory")?
+                    .join("revision.json"),
+            )?;
+            let expected = revision["files"]["target/release/applio"]
+                .as_str()
+                .context("Missing worker checksum")?;
+            return unpack_worker(&archive, &data.join(".cache/applio-engine"), expected);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = data;
+    Ok(binary)
+}
+
+#[cfg(target_os = "linux")]
+fn unpack_worker(archive: &Path, folder: &Path, expected: &str) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::{fs, io, os::unix::fs::PermissionsExt};
+    // Only the verified digest is used in the filename. A running version can
+    // coexist with a new one during an update, including on read-only AppImages.
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("Invalid worker checksum");
+    }
+    let file = folder.join(format!("applio-{expected}"));
+    let digest = |path: &Path| -> Result<String> {
+        let mut sha = Sha256::new();
+        io::copy(&mut fs::File::open(path)?, &mut sha)?;
+        Ok(format!("{:x}", sha.finalize()))
+    };
+    fs::create_dir_all(folder)?;
+    if file
+        .symlink_metadata()
+        .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o777 == 0o700)
+        && digest(&file)? == expected
+    {
+        return Ok(file);
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+    let mut decoder = flate2::read::GzDecoder::new(fs::File::open(archive)?);
+    io::copy(&mut decoder, &mut tmp)?;
+    if digest(tmp.path())? != expected {
+        bail!("Bundled worker checksum mismatch");
+    }
+    tmp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o700))?;
+    tmp.persist(&file)?;
+    Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_worker_repairs_cache_and_rejects_bad_payloads() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::{fs, io::Write, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir()?;
+    let archive = temp.path().join("applio.gz");
+    let mut compressed =
+        flate2::write::GzEncoder::new(fs::File::create(&archive)?, flate2::Compression::default());
+    compressed.write_all(b"native worker")?;
+    compressed.finish()?;
+    let expected = format!("{:x}", Sha256::digest(b"native worker"));
+    let file = unpack_worker(&archive, temp.path(), &expected)?;
+    assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o700);
+    fs::write(&file, b"broken")?;
+    unpack_worker(&archive, temp.path(), &expected)?;
+    assert_eq!(fs::read(&file)?, b"native worker");
+    assert!(unpack_worker(&archive, temp.path(), &"0".repeat(64)).is_err());
+    assert!(unpack_worker(&archive, temp.path(), "../other").is_err());
+    Ok(())
+}
+
+fn realtime_threads(cores: usize, available: usize) -> usize {
+    match cores.min(available) {
+        0 => 1,
+        5 => 4,
+        n => n.min(5),
+    }
+}
+
+#[test]
+fn realtime_thread_budget_respects_affinity_and_small_machines() {
+    assert_eq!(realtime_threads(6, 12), 5);
+    assert_eq!(realtime_threads(16, 2), 2);
+    assert_eq!(realtime_threads(4, 8), 4);
+    assert_eq!(realtime_threads(32, 64), 5);
 }
 fn detect_python(data: &Path) -> PathBuf {
     for folder in [crate::python_runtime::ENV_DIR, "venv", "env"] {

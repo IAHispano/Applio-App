@@ -235,7 +235,7 @@ async fn language(
     let override_language = config["lang"]["override"] == true;
     // Automatic language selection is also used during setup. Keep it off the
     // Python dependency probe so the setup interface can translate immediately.
-    let before_setup = override_language && state.engine.require_ready(false).await.is_err();
+    let before_setup = override_language && state.engine.require_ready(true).await.is_err();
     let code = if before_setup || !override_language {
         let code = locale::resolve(
             [

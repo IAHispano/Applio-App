@@ -34,7 +34,7 @@ async fn status(State(engine): State<Arc<NativeEngine>>) -> Json<Value> {
     Json(status)
 }
 async fn ready(engine: &NativeEngine) -> Result<(), Error> {
-    engine.require_ready(false).await.map_err(|error| {
+    engine.require_ready(true).await.map_err(|error| {
         Error(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error":error.to_string()}),

@@ -46,11 +46,12 @@ impl RuntimeReadiness {
 // Setup and request admission share one probe, including concurrent callers.
 #[derive(Default)]
 pub(crate) struct PackageProbe {
-    cached: tokio::sync::Mutex<Option<PackageCheck>>,
+    cached: tokio::sync::Mutex<Vec<PackageCheck>>,
 }
 pub(crate) enum ProbeGpu<'a> {
     Schedule(&'a Scheduler),
     Reserved,
+    NotRequired,
 }
 #[derive(Clone)]
 pub(crate) struct ProbeResult {
@@ -64,7 +65,7 @@ struct PackageCheck {
 }
 impl PackageProbe {
     pub(crate) async fn invalidate(&self) {
-        *self.cached.lock().await = None;
+        self.cached.lock().await.clear();
     }
     pub(crate) async fn run(
         &self,
@@ -77,7 +78,7 @@ impl PackageProbe {
             _ = cancelled.cancelled() => bail!("Engine check cancelled"),
             cache = self.cached.lock() => cache,
         };
-        let cached = cache.as_ref().filter(|check| {
+        let cached = cache.iter().find(|check| {
             let ttl = if check.result.output.success { 3600 } else { 5 };
             check.spec == *spec && check.at.elapsed() < Duration::from_secs(ttl)
         });
@@ -87,9 +88,9 @@ impl PackageProbe {
 
         let lease = match gpu {
             ProbeGpu::Schedule(scheduler) => scheduler.try_gpu("engine-readiness"),
-            ProbeGpu::Reserved => None,
+            ProbeGpu::Reserved | ProbeGpu::NotRequired => None,
         };
-        let full = lease.is_some() || matches!(gpu, ProbeGpu::Reserved);
+        let full = lease.is_some() || matches!(gpu, ProbeGpu::Reserved | ProbeGpu::NotRequired);
         let imports_only;
         let command = if full {
             spec
@@ -122,7 +123,13 @@ impl PackageProbe {
             bail!("Engine check cancelled");
         }
         let result = ProbeResult { output, full };
-        *cache = Some(PackageCheck {
+        // Keep both the native loader check and the Python package probe.
+        // Alternating setup/status and inference must not evict each other.
+        cache.retain(|entry| entry.spec != *spec);
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push(PackageCheck {
             spec: spec.clone(),
             at: tokio::time::Instant::now(),
             result: result.clone(),
@@ -130,24 +137,30 @@ impl PackageProbe {
         Ok(result)
     }
 }
+impl EngineRuntime {
+    pub(crate) async fn check_native_loader(&self, token: &CancellationToken) -> Result<()> {
+        // --version exercises the actual executable and its dynamic dependencies
+        // without initializing an accelerator or opening model files.
+        let spec = self.native_command(["--version"])?;
+        let result = self
+            .package_probe
+            .run(&spec, ProbeGpu::NotRequired, token)
+            .await?;
+        result.output.ensure_success()
+    }
+}
 impl Readiness for RuntimeReadiness {
     fn require(
         &self,
         allow_missing_pretrains: bool,
-        scheduler: Scheduler,
+        _scheduler: Scheduler,
         cancelled: CancellationToken,
     ) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
             if self.bypass {
                 return Ok(());
             }
-            let spec = self.runtime.native_command(["--version"])?;
-            let result = self
-                .runtime
-                .package_probe
-                .run(&spec, ProbeGpu::Schedule(&scheduler), &cancelled)
-                .await?;
-            if let Err(error) = result.output.ensure_success() {
+            if let Err(error) = self.runtime.check_native_loader(&cancelled).await {
                 bail!("Engine environment is not ready ({error}). Please complete Applio setup first.");
             }
             if !allow_missing_pretrains {
@@ -225,7 +238,7 @@ impl NativeEngine {
     ) -> Result<Arc<Self>> {
         crate::plugin_routes::recover(&runtime.data.join("plugins/installed"))?;
         let jobs = JobStore::open(runtime.config_dir.join("jobs.json"))?;
-        let worker = InferenceWorker::new(runtime.worker_command()?);
+        let worker = InferenceWorker::for_runtime(runtime.clone());
         let realtime = crate::realtime::Realtime::new(runtime.clone());
         Ok(Arc::new(Self {
             instance_id: uuid::Uuid::new_v4().to_string(),
@@ -491,13 +504,16 @@ pub(crate) const ENGINE_PROBE: &str = r#"
 import sys, os
 if sys.version_info[:2] not in ((3, 11), (3, 12)):
     raise RuntimeError('Python 3.11 or 3.12 is required')
-import torch, onnxruntime, soundfile
-version = torch.__version__
+from importlib.metadata import version as installed
+import onnxruntime, soundfile
+version = installed("torch")
 if version.split('+')[0] != '2.11.0':
     raise RuntimeError(f'Native engine requires LibTorch 2.11.0, found {version}. Run Install/Repair.')
-if os.environ.get("APPLIO_PROBE_SKIP_GPU") != "1" and torch.cuda.is_available():
-    for index in range(torch.cuda.device_count()):
-        torch.zeros(1, device=f"cuda:{index}")
+if not version.endswith("+cpu") and os.environ.get("APPLIO_PROBE_SKIP_GPU") != "1":
+    import torch
+    if torch.cuda.is_available():
+        for index in range(torch.cuda.device_count()):
+            torch.zeros(1, device=f"cuda:{index}")
 print(f'OK|{version}')
 "#;
 
@@ -548,6 +564,26 @@ mod tests {
             "1\n0\n"
         );
         drop(realtime);
+    }
+
+    #[tokio::test]
+    async fn alternating_probes_reuse_results_until_repair() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PackageProbe::default();
+        let token = CancellationToken::new();
+        for i in 0..3 {
+            if i == 2 {
+                cache.invalidate().await;
+            }
+            for program in ["echo native >> checks", "echo python >> checks"] {
+                let cmd = CommandSpec::new("sh", root.path()).args(["-c", program]);
+                cache.run(&cmd, ProbeGpu::Reserved, &token).await.unwrap();
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("checks")).unwrap(),
+            "native\npython\nnative\npython\n"
+        );
     }
 
     #[tokio::test]

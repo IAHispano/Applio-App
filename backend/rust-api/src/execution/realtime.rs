@@ -53,7 +53,7 @@ struct Session {
     id: Uuid,
     stop: CancellationToken,
     done: watch::Receiver<bool>,
-    started_at: String,
+    started_at: Option<String>,
     send: mpsc::Sender<Request>,
 }
 #[derive(Default)]
@@ -84,6 +84,7 @@ impl Drop for Completion {
             .is_some_and(|session| session.id == self.id)
         {
             state.lease.take();
+            state.session.take();
         }
         self.done.send_replace(true);
     }
@@ -118,11 +119,11 @@ impl Realtime {
             .session
             .as_ref()
             .filter(|s| !*s.done.borrow() && !s.stop.is_cancelled())
-            .map(|s| (s.started_at.clone(), s.stop.clone()))
+            .and_then(|s| Some((s.started_at.clone()?, s.stop.clone())))
     }
     pub fn status(&self) -> Value {
         let state = self.state.lock().unwrap();
-        json!({"startedAt":state.session.as_ref().map(|s|&s.started_at),"wsAudio":"/api/realtime/ws-audio","wsConfig":"/api/realtime/change-config","logs":state.logs.iter().skip(state.logs.len().saturating_sub(30)).collect::<Vec<_>>()})
+        json!({"startedAt":state.session.as_ref().and_then(|s|s.started_at.as_ref()),"wsAudio":"/api/realtime/ws-audio","wsConfig":"/api/realtime/change-config","logs":state.logs.iter().skip(state.logs.len().saturating_sub(30)).collect::<Vec<_>>()})
     }
     fn log(&self, line: &str) {
         let mut state = self.state.lock().unwrap();
@@ -147,8 +148,10 @@ impl Realtime {
                 bail!("Realtime start cancelled by stop");
             }
             if let Some(session) = &state.session {
-                if !*session.done.borrow() && !session.stop.is_cancelled() {
-                    return Ok((session.started_at.clone(), true));
+                if !session.stop.is_cancelled() {
+                    if let Some(started_at) = &session.started_at {
+                        return Ok((started_at.clone(), true));
+                    }
                 }
                 Some(session.done.clone())
             } else {
@@ -173,31 +176,53 @@ impl Realtime {
         };
 
         let (send, mut requests) = mpsc::channel::<Request>(4);
-        let spec = self.runtime.native_command(["realtime-worker"])?;
-        let (mut child, stdout, _) = ManagedProcess::spawn_piped(&spec)?;
-        let mut input = child.take_input()?;
-        let mut output = BufReader::new(stdout);
-        let ready = tokio::select! {
-            _=root.cancelled()=>bail!("Applio is shutting down"),
-            result=tokio::time::timeout(Duration::from_secs(30),header(&mut output))=>result??,
-        };
-        ensure!(
-            ready["type"] == "ready" && ready["pcm_f32le"] == true,
-            "Invalid realtime worker handshake"
-        );
+        // A stop or shutdown during library loading must also reach the child.
+        // Do not admit audio until the worker has negotiated binary framing.
         {
             let mut state = self.state.lock().unwrap();
-            if state.generation != expected || root.is_cancelled() {
-                bail!("Realtime start cancelled by stop");
-            }
+            ensure!(
+                state.generation == expected && !stop.is_cancelled(),
+                "Realtime start cancelled by stop"
+            );
             state.logs.clear();
             state.session = Some(Session {
                 id,
                 stop: stop.clone(),
                 done: receiver,
-                started_at: started_at.clone(),
+                started_at: None,
                 send,
             });
+        }
+        let spec = self.runtime.native_command(["realtime-worker"])?;
+        let (mut child, stdout, _) = ManagedProcess::spawn_piped(&spec)?;
+        let mut input = child.take_input()?;
+        let mut output = BufReader::new(stdout);
+        {
+            let handshake = tokio::time::timeout(Duration::from_secs(30), header(&mut output));
+            tokio::pin!(handshake);
+            let ready = loop {
+                tokio::select! {
+                    _=stop.cancelled()=>bail!("Realtime start cancelled by stop"),
+                    result=&mut handshake=>break result??,
+                    diagnostic=child.next_line()=> {
+                        let (_,line)=diagnostic?.context("Realtime worker exited before handshake")?;
+                        self.log(&line);
+                    }
+                }
+            };
+            ensure!(
+                ready["type"] == "ready" && ready["pcm_f32le"] == true,
+                "Invalid realtime worker handshake"
+            );
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            ensure!(!stop.is_cancelled(), "Realtime start cancelled by stop");
+            state
+                .session
+                .as_mut()
+                .context("Realtime stopped")?
+                .started_at = Some(started_at.clone());
         }
         let manager = self.clone();
         tokio::spawn(async move {
@@ -252,6 +277,7 @@ impl Realtime {
     ) -> Result<(Value, Bytes)> {
         let send = {
             let state = self.state.lock().unwrap();
+            ensure!(!stop.is_cancelled(), "Realtime stopped");
             ensure!(state.lease.is_some(), "No active audio stream");
             state
                 .session
@@ -274,7 +300,7 @@ impl Realtime {
         let session = state
             .session
             .as_ref()
-            .filter(|s| !*s.done.borrow() && !s.stop.is_cancelled())?;
+            .filter(|s| s.started_at.is_some() && !s.stop.is_cancelled())?;
         let (id, stopped) = (session.id, session.stop.clone());
         if state.lease.is_some() {
             return None;
@@ -292,10 +318,10 @@ impl Realtime {
             state.generation += 1;
             state.session.as_ref().map(|session| {
                 session.stop.cancel();
-                (session.id, session.done.clone())
+                session.done.clone()
             })
         };
-        if let Some((id, mut done)) = pending {
+        if let Some(mut done) = pending {
             tokio::time::timeout(Duration::from_secs(10), async {
                 while !*done.borrow() {
                     if done.changed().await.is_err() {
@@ -305,14 +331,6 @@ impl Realtime {
             })
             .await
             .map_err(|_| anyhow::anyhow!("Realtime did not stop in time"))?;
-            let mut state = self.state.lock().unwrap();
-            if state
-                .session
-                .as_ref()
-                .is_some_and(|session| session.id == id)
-            {
-                state.session = None;
-            }
         }
         Ok(())
     }
@@ -323,8 +341,7 @@ mod tests {
     use super::*;
     use crate::{engine::RuntimeReadiness, ApiConfig};
 
-    #[tokio::test]
-    async fn binary_stream_keeps_frames_aligned_and_releases_gpu_on_disconnect() -> Result<()> {
+    fn fixture(script: &str) -> Result<(tempfile::TempDir, Arc<NativeEngine>)> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let backend = root.join("backend/applio");
@@ -332,20 +349,7 @@ mod tests {
         std::fs::create_dir_all(root.join("assets"))?;
         std::fs::write(root.join("assets/config_template.json"), "{}")?;
         std::fs::write(backend.join("requirements-engine.txt"), "")?;
-        std::fs::write(
-            backend.join("realtime-worker.py"),
-            r#"
-import json, sys
-print(json.dumps(dict(type="ready",pcm_f32le=True)),flush=True)
-inp=sys.stdin.buffer
-while line:=inp.readline():
-    req=json.loads(line)
-    block=inp.read(req["pcm_bytes"])
-    print(json.dumps(dict(type="audio",pcm_bytes=len(block))),flush=True)
-    sys.stdout.buffer.write(block)
-    sys.stdout.buffer.flush()
-"#,
-        )?;
+        std::fs::write(backend.join("realtime-worker.py"), script)?;
         let runtime = EngineRuntime::with_python(
             &ApiConfig {
                 code_root: root.into(),
@@ -357,6 +361,42 @@ while line:=inp.readline():
         let engine = NativeEngine::open(
             runtime.clone(),
             Arc::new(RuntimeReadiness::new(runtime, true)),
+        )?;
+        Ok((temp, engine))
+    }
+    #[tokio::test]
+    async fn stop_interrupts_an_unresponsive_handshake() -> Result<()> {
+        let (_temp, engine) = fixture("import time; time.sleep(60)")?;
+        let rt = &engine.realtime;
+        let running = engine.clone();
+        let start = tokio::spawn(async move { running.realtime.start(&running, 0).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while rt.state.lock().unwrap().session.is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(rt.begin_audio(&engine).is_none());
+        assert!(rt.active().is_none());
+        tokio::time::timeout(Duration::from_secs(5), rt.stop()).await??;
+        assert!(start.await?.is_err());
+        assert!(rt.state.lock().unwrap().session.is_none());
+        engine.shutdown().await
+    }
+    #[tokio::test]
+    async fn binary_stream_keeps_frames_aligned_and_releases_gpu_on_disconnect() -> Result<()> {
+        let (_temp, engine) = fixture(
+            r#"
+import json, sys
+print(json.dumps(dict(type="ready",pcm_f32le=True)),flush=True)
+inp=sys.stdin.buffer
+while line:=inp.readline():
+    req=json.loads(line)
+    block=inp.read(req["pcm_bytes"])
+    print(json.dumps(dict(type="audio",pcm_bytes=len(block))),flush=True)
+    sys.stdout.buffer.write(block)
+    sys.stdout.buffer.flush()
+"#,
         )?;
         let rt = &engine.realtime;
         let generation = rt.generation();

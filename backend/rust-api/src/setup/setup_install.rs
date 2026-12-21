@@ -1270,7 +1270,11 @@ pub(crate) async fn install(
     run(
         engine,
         id,
-        &engine.runtime.native_command(["prerequisites"])?,
+        // Training fetches just the selected generator/discriminator pair.
+        // The dashboard's explicit Prerequisites action still fetches all pairs.
+        &engine
+            .runtime
+            .native_command(["prerequisites", "--no-pretraineds-hifigan"])?,
         token,
         3600,
     )

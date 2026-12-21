@@ -136,7 +136,14 @@ jobs:
               if os.environ["RUNNER_ARCH"] == "X64":
                   libs.insert(0, str(pathlib.Path(sys.prefix) / "lib"))
           else:
+              import gzip, hashlib
               key = "LD_LIBRARY_PATH"
+              revision = json.loads(pathlib.Path("frontend/desktop/resources/backend/revision.json").read_text())
+              payload = gzip.decompress(engine.with_suffix(".gz").read_bytes())
+              assert hashlib.sha256(payload).hexdigest() == revision["files"]["target/release/applio"]
+              engine = pathlib.Path(os.environ["RUNNER_TEMP"]) / "applio"
+              engine.write_bytes(payload)
+              engine.chmod(0o700)
           if os.environ.get(key):
               libs.append(os.environ[key])
           os.environ[key] = os.pathsep.join(libs)

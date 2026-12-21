@@ -208,7 +208,10 @@ pub(crate) async fn compute(
         };
         match runtime.package_probe.run(&spec, gpu, token).await {
             Ok(probe) if probe.output.success && probe.output.stdout.contains("OK|") => {
-                (true, probe.output.stdout.trim().to_owned(), probe.full)
+                match runtime.check_native_loader(token).await {
+                    Ok(()) => (true, probe.output.stdout.trim().to_owned(), probe.full),
+                    Err(error) => (false, error.to_string(), false),
+                }
             }
             Ok(probe) => (
                 false,
@@ -273,12 +276,8 @@ pub(crate) async fn compute(
     checks.push(Check::new(
         "pretraineds",
         "Default training pretrains",
-        if missing == 0 { "ok" } else { "missing" },
-        if missing == 0 {
-            "HiFi-GAN and RefineGAN pretrains ready".into()
-        } else {
-            format!("{missing} missing file(s) — setup downloads these automatically")
-        },
+        "ok",
+        format!("{}/10", 10 - missing),
     ));
     if cfg!(windows) {
         if !vc_redist(engine, token).await {

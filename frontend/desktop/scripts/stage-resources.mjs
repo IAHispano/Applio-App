@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,7 +33,16 @@ for (const file of ["requirements.txt", "requirements-uvr.txt", "LICENSE", "back
   copy(file);
 copy("package.json");
 const engine = process.platform === "win32" ? "applio.exe" : "applio";
-copy(`backend/applio/target/release/${engine}`);
+const worker = `backend/applio/target/release/${engine}`;
+if (process.platform === "linux") {
+  // linuxdeploy scans every ELF file. LibTorch belongs to the selected runtime,
+  // so keep the worker compressed until the desktop host starts.
+  const target = path.join(destination, worker + ".gz");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, gzipSync(fs.readFileSync(path.join(root, worker))));
+} else {
+  copy(worker);
+}
 copy("backend/applio/requirements-engine.txt");
 copy("backend/applio/LICENSE");
 copy("backend/applio/assets/config_template.json");
