@@ -1,0 +1,223 @@
+name: Experimental Builds
+
+# Builds signed Tauri installers for experimental branches (exp/*) and
+# publishes/updates a GitHub prerelease tagged exp-<branch> with latest.json so
+# users who enable experimental versions in Settings can switch to and from it.
+on:
+  push:
+    branches:
+      - 'exp/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: applio-experimental-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      branch: ${{ steps.meta.outputs.branch }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Verify signing configuration and compute channel metadata
+        id: meta
+        shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "$BRANCH" != exp/* ]]; then
+            echo "Experimental builds only run on exp/* branches (got: $BRANCH)."
+            exit 1
+          fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Configure the TAURI_SIGNING_PRIVATE_KEY repository secret first."
+            exit 1
+          fi
+          base_version=$(node -p "require('./package.json').version")
+          slug=$(printf '%s' "${BRANCH#exp/}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+|-+$//g')
+          short=$(printf '%s' "$SHORT_SHA" | cut -c1-7)
+          exp_version="${base_version}-exp.${slug}.${short}"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "tag=exp-${slug}" >> "$GITHUB_OUTPUT"
+          echo "version=$exp_version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            id: win
+            build-command: pnpm build:win
+          - os: macos-latest
+            id: mac-arm64
+            build-command: pnpm build:mac
+          - os: macos-15-intel
+            id: mac-x64
+            build-command: pnpm build:mac
+          - os: ubuntu-24.04
+            id: linux
+            build-command: pnpm build:linux
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-tools
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Cache Next.js build
+        uses: actions/cache@v5
+        with:
+          path: frontend/web/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('frontend/web/**/*.ts', 'frontend/web/**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('pnpm-lock.yaml') }}-
+            ${{ runner.os }}-nextjs-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Stamp experimental version
+        run: node scripts/sync-version.mjs
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_PRERELEASE: 'true'
+
+      - name: Check TypeScript
+        run: pnpm -r typecheck
+
+      - name: Build app
+        run: ${{ matrix.build-command }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          APPLIO_UPDATER_PUBLIC_KEY: ${{ secrets.APPLIO_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Verify AppImage media bundle
+        if: runner.os == 'Linux'
+        run: node scripts/collect-tauri-artifacts.mjs --check-appimage-media
+
+      - name: Collect Tauri installers
+        run: node scripts/collect-tauri-artifacts.mjs
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: build-${{ matrix.id }}
+          path: frontend/desktop/dist-installers/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: ./release-files
+          merge-multiple: true
+
+      - name: Generate signed updater manifest
+        run: node scripts/collect-tauri-artifacts.mjs --manifest release-files
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+
+      - name: Publish experimental prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git tag -f "$TAG" "$COMMIT"
+          git push origin "$TAG" --force
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/* --clobber
+            gh release edit "$TAG" \
+              --title "Experimental: $BRANCH" \
+              --notes "Experimental build from branch \`$BRANCH\` (\`$VERSION\`)." \
+              --prerelease \
+              --latest=false
+          else
+            gh release create "$TAG" release-files/* \
+              --title "Experimental: $BRANCH" \
+              --notes "Experimental build from branch \`$BRANCH\` (\`$VERSION\`)." \
+              --prerelease \
+              --latest=false
+          fi

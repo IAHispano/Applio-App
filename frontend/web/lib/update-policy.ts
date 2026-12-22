@@ -1,4 +1,22 @@
 export const DEFERRED_UPDATE_KEY = "applio:update-deferred-version";
+export const EXPERIMENTAL_UPDATES_KEY = "applio:update-experimental-enabled";
+export const UPDATE_CHANNEL_KEY = "applio:update-channel";
+
+export interface UpdateChannel {
+  id: string;
+  label: string;
+  branch: string;
+  prerelease: boolean;
+  hasBuild?: boolean;
+}
+
+export const RELEASE_CHANNEL: UpdateChannel = {
+  id: "release",
+  label: "Release",
+  branch: "main",
+  prerelease: false,
+  hasBuild: true,
+};
 
 export interface VersionCheckData {
   local: string;
@@ -26,14 +44,53 @@ export interface DesktopUpdaterState {
   percent?: number;
   message?: string;
   releaseNotes?: string;
+  channel?: string;
 }
 
 export interface DesktopUpdater {
   getStatus: () => Promise<DesktopUpdaterState>;
-  check: () => Promise<DesktopUpdaterState>;
+  getChannels?: () => Promise<{ channels: UpdateChannel[] }>;
+  check: (channel?: string, allowDowngrade?: boolean) => Promise<DesktopUpdaterState>;
   download: () => Promise<DesktopUpdaterState>;
   quitAndInstall: () => Promise<unknown>;
   onStatusChange: (callback: (state: DesktopUpdaterState) => void) => () => void;
+}
+
+export function readExperimentalUpdates(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(EXPERIMENTAL_UPDATES_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function writeExperimentalUpdates(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(EXPERIMENTAL_UPDATES_KEY, enabled ? "true" : "false");
+    if (!enabled) localStorage.setItem(UPDATE_CHANNEL_KEY, RELEASE_CHANNEL.id);
+  } catch {
+    /* ignore unavailable storage */
+  }
+}
+
+export function readUpdateChannel(): string {
+  if (typeof window === "undefined") return RELEASE_CHANNEL.id;
+  try {
+    return localStorage.getItem(UPDATE_CHANNEL_KEY) || RELEASE_CHANNEL.id;
+  } catch {
+    return RELEASE_CHANNEL.id;
+  }
+}
+
+export function writeUpdateChannel(channelId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(UPDATE_CHANNEL_KEY, channelId || RELEASE_CHANNEL.id);
+  } catch {
+    /* ignore unavailable storage */
+  }
 }
 
 export function desktopUpdater(): DesktopUpdater | undefined {

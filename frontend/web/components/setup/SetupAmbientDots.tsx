@@ -44,8 +44,63 @@ export default function SetupAmbientDots({ active, progress, done }: SetupAmbien
     let width = 0;
     let height = 0;
     let dpr = 1;
+    let glowCanvas: HTMLCanvasElement | null = null;
+    let glowDoneState: boolean | null = null;
 
     const spacing = 22;
+    const WHITE_PEAK_ALPHA = 0.043;
+    const DONE_PEAK_ALPHA = 0.045;
+
+    // Pre-render a dithered smoothstep radial glow offscreen so low-alpha
+    // dark gradients (only ~11 8-bit levels) do not show concentric banding.
+    const rebuildGlow = (targetDone: boolean) => {
+      const gw = Math.max(1, Math.min(width, 960));
+      const gh = Math.max(1, Math.round((gw / Math.max(1, width)) * height));
+      const off = document.createElement("canvas");
+      off.width = gw;
+      off.height = gh;
+      const octx = off.getContext("2d");
+      if (!octx) {
+        glowCanvas = null;
+        return;
+      }
+
+      const img = octx.createImageData(gw, gh);
+      const data = img.data;
+      const cx = gw * 0.5;
+      const cy = gh * 0.44;
+      const radius = Math.max(gw, gh) * 0.58;
+      const peak = (targetDone ? DONE_PEAK_ALPHA : WHITE_PEAK_ALPHA) * 255;
+      const rCol = targetDone ? 74 : 255;
+      const gCol = targetDone ? 222 : 255;
+      const bCol = targetDone ? 128 : 255;
+
+      for (let y = 0; y < gh; y++) {
+        const dy = y - cy;
+        const row = y * gw;
+        for (let x = 0; x < gw; x++) {
+          const dx = x - cx;
+          const d = Math.hypot(dx, dy) / radius;
+          if (d >= 1) continue;
+          const t = 1 - d;
+          const falloff = t * t * (3 - 2 * t);
+          const h1 = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+          const h2 = Math.sin(x * 39.3468 + y * 11.135) * 24634.6345;
+          const dither = h1 - Math.floor(h1) - (h2 - Math.floor(h2));
+          const a = Math.max(0, Math.min(255, Math.round(falloff * peak + dither * 0.75)));
+          if (a === 0) continue;
+          const i = (row + x) * 4;
+          data[i] = rCol;
+          data[i + 1] = gCol;
+          data[i + 2] = bCol;
+          data[i + 3] = a;
+        }
+      }
+
+      octx.putImageData(img, 0, 0);
+      glowCanvas = off;
+      glowDoneState = targetDone;
+    };
 
     const drawFrame = (now: number) => {
       ctx.clearRect(0, 0, width, height);
@@ -67,23 +122,15 @@ export default function SetupAmbientDots({ active, progress, done }: SetupAmbien
       const offsetX = (width - (cols - 1) * spacing) * 0.5;
       const offsetY = (height - (rows - 1) * spacing) * 0.5;
 
-      // Subtle atmospheric studio glow matching the rest of Applio's dark canvas
-      const glow = ctx.createRadialGradient(
-        width * 0.5,
-        height * 0.42,
-        24,
-        width * 0.5,
-        height * 0.45,
-        Math.max(width, height) * 0.55,
-      );
-      if (isDone) {
-        glow.addColorStop(0, "rgba(74, 222, 128, 0.045)");
-      } else {
-        glow.addColorStop(0, `rgba(255, 255, 255, ${(0.028 + motionRamp * 0.015).toFixed(3)})`);
+      if (!glowCanvas || glowDoneState !== isDone) {
+        rebuildGlow(isDone);
       }
-      glow.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
+      if (glowCanvas) {
+        ctx.save();
+        ctx.globalAlpha = isDone ? 1 : (0.028 + motionRamp * 0.015) / WHITE_PEAK_ALPHA;
+        ctx.drawImage(glowCanvas, 0, 0, width, height);
+        ctx.restore();
+      }
 
       for (let r = 0; r < rows; r++) {
         const y = offsetY + r * spacing;
@@ -146,6 +193,7 @@ export default function SetupAmbientDots({ active, progress, done }: SetupAmbien
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      glowCanvas = null;
       drawFrame(performance.now());
     };
 

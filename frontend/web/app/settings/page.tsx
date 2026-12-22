@@ -12,6 +12,8 @@ import {
   LoaderCircle,
   LogOut,
   Palette,
+  PanelLeft,
+  PanelTop,
   Power,
   RefreshCw,
   ShieldCheck,
@@ -31,6 +33,7 @@ import {
   CardHeader,
   CustomSelect,
   FormField,
+  SegmentedControl,
   SliderField,
   StatTile,
   ToggleField,
@@ -38,11 +41,22 @@ import {
 import ProgressBar from "@/components/ui/ProgressBar";
 import { apiGet, apiSend, clearApiCache, displayVersion, errMsg } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { type NavLayout, useNavLayout } from "@/lib/nav-layout";
 import { SETTING_HELP } from "@/lib/setting-help";
 import { createSettingsSaveQueue, restartApiAndWait } from "@/lib/settings-actions";
 import { applyTheme, fontCss, type ThemeFile } from "@/lib/theme";
 import { toast } from "@/lib/toast";
-import { type DesktopUpdaterState, desktopUpdater, type VersionCheckData } from "@/lib/update-policy";
+import {
+  type DesktopUpdaterState,
+  desktopUpdater,
+  RELEASE_CHANNEL,
+  readExperimentalUpdates,
+  readUpdateChannel,
+  type UpdateChannel,
+  type VersionCheckData,
+  writeExperimentalUpdates,
+  writeUpdateChannel,
+} from "@/lib/update-policy";
 import { useWorkspaceState } from "@/lib/workspace-state";
 
 interface FontOption {
@@ -224,6 +238,7 @@ type VersionCheck = Partial<VersionCheckData> & { error?: string };
 
 export default function SettingsPage() {
   const { t } = useI18n();
+  const [navLayout, setNavLayout] = useNavLayout();
   const [activeSection, setActiveSection] = useWorkspaceState<SettingsSection>(
     "page:settings:section",
     "settings-general",
@@ -320,6 +335,15 @@ export default function SettingsPage() {
   const [restarting, setRestarting] = useState(false);
   const [quitting, setQuitting] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [experimentalUpdates, setExperimentalUpdates] = useState(false);
+  const [updateChannel, setUpdateChannel] = useState(RELEASE_CHANNEL.id);
+  const [channels, setChannels] = useState<UpdateChannel[]>([RELEASE_CHANNEL]);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+
+  useEffect(() => {
+    setExperimentalUpdates(readExperimentalUpdates());
+    setUpdateChannel(readUpdateChannel());
+  }, []);
 
   useEffect(() => {
     setCanPickFolder(
@@ -452,20 +476,59 @@ export default function SettingsPage() {
     }
   }, [setLogsDirInput, setDefaultLogsDir, setCfg, setActiveLogsDir]);
 
-  const checkVersion = useCallback(async () => {
-    setError("");
+  const loadChannels = useCallback(async () => {
     const updater = desktopUpdater();
-    if (updater) setUpdaterState({ status: "checking" });
-    const [metadata, native] = await Promise.allSettled([
-      apiGet<VersionCheck>("/api/settings/version-check?refresh=1", { ttlMs: 0 }),
-      updater?.check(),
-    ]);
-    if (metadata.status === "fulfilled") setVer(metadata.value);
-    else setVer({ error: errMsg(metadata.reason) });
-    if (native.status === "fulfilled" && native.value) setUpdaterState(native.value);
-    else if (native.status === "rejected")
-      setUpdaterState({ status: "error", message: errMsg(native.reason) });
-  }, [setVer]);
+    if (!updater?.getChannels) return;
+    setLoadingChannels(true);
+    try {
+      const result = await updater.getChannels();
+      if (Array.isArray(result?.channels) && result.channels.length > 0) {
+        setChannels(result.channels);
+      }
+    } catch {
+      /* keep existing channel list */
+    } finally {
+      setLoadingChannels(false);
+    }
+  }, []);
+
+  const checkVersion = useCallback(
+    async (channelOverride?: string, allowDowngrade?: boolean) => {
+      setError("");
+      const activeChannel = channelOverride ?? readUpdateChannel();
+      const isSwitching = allowDowngrade ?? activeChannel !== RELEASE_CHANNEL.id;
+      const updater = desktopUpdater();
+      if (updater) setUpdaterState({ status: "checking", channel: activeChannel });
+      const [metadata, native] = await Promise.allSettled([
+        apiGet<VersionCheck>("/api/settings/version-check?refresh=1", { ttlMs: 0 }),
+        updater?.check(activeChannel, isSwitching),
+      ]);
+      if (metadata.status === "fulfilled") setVer(metadata.value);
+      else setVer({ error: errMsg(metadata.reason) });
+      if (native.status === "fulfilled" && native.value) setUpdaterState(native.value);
+      else if (native.status === "rejected")
+        setUpdaterState({ status: "error", message: errMsg(native.reason) });
+    },
+    [setVer],
+  );
+
+  const handleToggleExperimental = async (enabled: boolean) => {
+    setExperimentalUpdates(enabled);
+    writeExperimentalUpdates(enabled);
+    if (enabled) {
+      await loadChannels();
+    } else if (updateChannel !== RELEASE_CHANNEL.id) {
+      setUpdateChannel(RELEASE_CHANNEL.id);
+      writeUpdateChannel(RELEASE_CHANNEL.id);
+      await checkVersion(RELEASE_CHANNEL.id, true);
+    }
+  };
+
+  const handleSelectChannel = async (channelId: string) => {
+    setUpdateChannel(channelId);
+    writeUpdateChannel(channelId);
+    await checkVersion(channelId, true);
+  };
 
   async function installUpdate() {
     setInstallingUpdate(true);
@@ -513,6 +576,12 @@ export default function SettingsPage() {
       }
     }
   }, [load, checkVersion, setLocalVer]);
+
+  useEffect(() => {
+    if (activeSection === "settings-updates" && experimentalUpdates) {
+      void loadChannels();
+    }
+  }, [activeSection, experimentalUpdates, loadChannels]);
 
   useEffect(() => {
     if (activeSection === "settings-storage") void fetchStorage();
@@ -611,7 +680,7 @@ export default function SettingsPage() {
 
   if (!cfg)
     return (
-      <div className="w-full max-w-[1280px] mx-auto page-stack">
+      <div className="w-full max-w-[1920px] mx-auto page-stack">
         <PageHeader title={pageTitle} description={pageDescription} />
         <Card>
           <p className="field-help m-0" role="status">
@@ -697,7 +766,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="w-full max-w-[1440px] mx-auto page-stack">
+    <div className="w-full max-w-[1920px] mx-auto page-stack">
       <PageHeader title={pageTitle} description={pageDescription}>
         {(saving || saved) && (
           <span
@@ -963,6 +1032,28 @@ export default function SettingsPage() {
                   >
                     {t("The quick brown fox jumps over the lazy dog 0123456789")}
                   </p>
+                </div>
+
+                <div
+                  className={`${INSET_CONTROL} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <span className="block text-[13px] font-medium text-[var(--heading)]">
+                      {t("Navigation layout")}
+                    </span>
+                    <span className="block text-xs text-[var(--muted)]">
+                      {t("Choose between the default top bar and the classic sidebar navigation.")}
+                    </span>
+                  </div>
+                  <SegmentedControl<NavLayout>
+                    value={navLayout}
+                    ariaLabel={t("Navigation layout")}
+                    onChange={setNavLayout}
+                    options={[
+                      { value: "topbar", label: t("Top bar"), icon: PanelTop },
+                      { value: "sidebar", label: t("Sidebar"), icon: PanelLeft },
+                    ]}
+                  />
                 </div>
               </Card>
             )}
@@ -1366,7 +1457,7 @@ export default function SettingsPage() {
 
                       <Button
                         variant="ghost"
-                        onClick={checkVersion}
+                        onClick={() => checkVersion()}
                         disabled={
                           installingUpdate ||
                           updaterState?.status === "checking" ||
@@ -1384,6 +1475,64 @@ export default function SettingsPage() {
                     </>
                   }
                 />
+
+                {/* Experimental channel selector */}
+                <div className="space-y-3 border-t border-[var(--border)] pt-3">
+                  <ToggleField
+                    id="settings-experimental-updates"
+                    className={INSET_CONTROL}
+                    label={t("Experimental versions")}
+                    checked={experimentalUpdates}
+                    onChange={(v) => void handleToggleExperimental(v)}
+                    description={t(
+                      "Test upcoming features from experimental exp/* branches. You can switch back to Release at any time.",
+                    )}
+                  />
+
+                  {experimentalUpdates && (
+                    <div className={`${INSET_CONTROL} space-y-2`}>
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1 min-w-0">
+                          <FormField label={t("Update channel")} htmlFor="settings-update-channel">
+                            <CustomSelect
+                              id="settings-update-channel"
+                              value={updateChannel}
+                              onValueChange={(value) => void handleSelectChannel(value)}
+                              options={channels.map((ch) => ({
+                                value: ch.id,
+                                label:
+                                  ch.id === RELEASE_CHANNEL.id
+                                    ? t("Release (stable)")
+                                    : ch.hasBuild === false
+                                      ? `${ch.label} (${t("No build yet")})`
+                                      : ch.label,
+                              }))}
+                            />
+                          </FormField>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          onClick={() => void loadChannels()}
+                          disabled={loadingChannels}
+                          icon={
+                            <RefreshCw size={14} className={loadingChannels ? "animate-spin" : undefined} />
+                          }
+                          aria-label={t("Refreshing channels…")}
+                        >
+                          {loadingChannels ? t("Refreshing channels…") : t("Refresh")}
+                        </Button>
+                      </div>
+                      {channels.length <= 1 && !loadingChannels && (
+                        <p className="field-help m-0">{t("No experimental builds are published yet.")}</p>
+                      )}
+                      <p className="field-help m-0">
+                        {t(
+                          "Switching channels allows installing an older or newer build from the selected branch.",
+                        )}
+                      </p>
+                    </div>
+                  )}
+                </div>
 
                 {/* Status display section */}
                 <div className="space-y-3 pt-0.5">

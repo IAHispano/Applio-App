@@ -483,6 +483,85 @@ async fn report_realtime_state(
     tray::refresh(&app).map_err(|e| e.to_string())
 }
 
+async fn report_device_once(config_dir: std::path::PathBuf) {
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const RETRY_COOLDOWN_SECS: u64 = 24 * 60 * 60;
+
+    let marker = config_dir.join("device-ping-v1");
+    if marker.exists() {
+        return;
+    }
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let retry_file = config_dir.join("device-ping-retry-after");
+    if let Ok(raw) = std::fs::read_to_string(&retry_file) {
+        if let Ok(retry_after) = raw.trim().parse::<u64>() {
+            if now < retry_after {
+                return;
+            }
+        }
+    }
+
+    let id_file = config_dir.join("device-id");
+    let id = std::fs::read_to_string(&id_file)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16 && s.len() <= 64)
+        .unwrap_or_else(|| {
+            let a = std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish();
+            let b = std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish();
+            let generated = format!("{a:016x}{b:016x}");
+            let _ = std::fs::create_dir_all(&config_dir);
+            let _ = std::fs::write(&id_file, &generated);
+            generated
+        });
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "other"
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("Applio-App")
+        .build()
+    else {
+        return;
+    };
+    let payload = serde_json::json!({
+        "id": id,
+        "os": os,
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    let succeeded = matches!(
+        client
+            .post("https://applio.org/api/ping")
+            .json(&payload)
+            .send()
+            .await,
+        Ok(res) if res.status().is_success()
+    );
+    let _ = std::fs::create_dir_all(&config_dir);
+    if succeeded {
+        let _ = std::fs::write(&marker, "1");
+        let _ = std::fs::remove_file(&retry_file);
+    } else {
+        let _ = std::fs::write(&retry_file, (now + RETRY_COOLDOWN_SECS).to_string());
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
@@ -687,9 +766,13 @@ fn main() {
                 }
             });
             let handle = app.handle().clone();
+            let ping_config = app.state::<AppState>().paths.config.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = startup(handle).await;
             });
+            if !cfg!(debug_assertions) {
+                tauri::async_runtime::spawn(report_device_once(ping_config));
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -1892,5 +1892,17 @@
   "Local API keys, privacy, and diagnostics": "Local API keys, privacy, and diagnostics",
   "Current version and official releases": "Current version and official releases",
   "Restart backend API or exit Applio": "Restart backend API or exit Applio",
-  "Responsible use, permitted projects, and liability disclaimer.": "Responsible use, permitted projects, and liability disclaimer."
+  "Responsible use, permitted projects, and liability disclaimer.": "Responsible use, permitted projects, and liability disclaimer.",
+  "Choose between the default top bar and the classic sidebar navigation.": "Choose between the default top bar and the classic sidebar navigation.",
+  "Navigation layout": "Navigation layout",
+  "Sidebar": "Sidebar",
+  "Top bar": "Top bar",
+  "Experimental versions": "Experimental versions",
+  "Test upcoming features from experimental exp/* branches. You can switch back to Release at any time.": "Test upcoming features from experimental exp/* branches. You can switch back to Release at any time.",
+  "Update channel": "Update channel",
+  "Release (stable)": "Release (stable)",
+  "No experimental builds are published yet.": "No experimental builds are published yet.",
+  "Refreshing channels…": "Refreshing channels…",
+  "Switching channels allows installing an older or newer build from the selected branch.": "Switching channels allows installing an older or newer build from the selected branch.",
+  "No build yet": "No build yet"
 }

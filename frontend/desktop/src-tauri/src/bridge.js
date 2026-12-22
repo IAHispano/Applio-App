@@ -20,7 +20,8 @@
   };
   const action = (action) => invoke("window_action", { action });
   const bridge = (action, value) => invoke("bridge_command", { action, value });
-  const update = (action) => invoke("updater_command", { action });
+  const update = (action, channel, allowDowngrade) =>
+    invoke("updater_command", { action, channel, allowDowngrade });
   window.applio = Object.freeze({
     platform: __APPLIO_PLATFORM__,
     versions: { tauri: "2", rust: true },
@@ -54,7 +55,8 @@
       void invoke("report_realtime_state", { stateValue }).catch(console.error),
     updater: {
       getStatus: () => update("status"),
-      check: () => update("check"),
+      getChannels: () => update("channels"),
+      check: (channel, allowDowngrade) => update("check", channel, allowDowngrade),
       download: () => update("download"),
       quitAndInstall: () => update("install"),
       onStatusChange: (callback) => listen("updater-status", callback),

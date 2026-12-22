@@ -52,6 +52,7 @@ if (process.argv.includes("--check-appimage-media")) {
 } else if (manifestIndex >= 0) {
   const directory = path.resolve(process.argv[manifestIndex + 1]);
   const version = releaseVersion(process.env.RELEASE_VERSION);
+  const tag = process.env.RELEASE_TAG?.trim() || `v${version}`;
   const repository = process.env.GITHUB_REPOSITORY || "IAHispano/Applio-App";
   const platforms = {};
   const legacy = {};
@@ -78,7 +79,7 @@ if (process.argv.includes("--check-appimage-media")) {
     if (platforms[`${os}-${arch}`]) throw new Error(`Duplicate updater artifact for ${os}-${arch}`);
     platforms[`${os}-${arch}`] = {
       signature: fs.readFileSync(path.join(directory, filename), "utf8").trim(),
-      url: `https://github.com/${repository}/releases/download/v${version}/${encodeURIComponent(artifact)}`,
+      url: `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(artifact)}`,
     };
     // Electron clients need their own checksum feed for the first transition.
     // Windows NSIS receives /D from the old updater; Linux replaces AppImages.

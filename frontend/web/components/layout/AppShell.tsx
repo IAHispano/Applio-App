@@ -4,9 +4,11 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import Link from "@/components/layout/IntentLink";
+import { BottomNav } from "@/components/layout/MobileNav";
 import { LAST_WORKSPACE_KEY, MENU, SETUP_OPTIONAL_ROUTES, WORKSPACE_ROUTES } from "@/components/layout/nav";
 import PageTransition from "@/components/layout/PageTransition";
 import PersistentWorkspace from "@/components/layout/PersistentWorkspace";
+import Sidebar from "@/components/layout/Sidebar";
 import TopToolbar from "@/components/layout/TopToolbar";
 import RealtimeGpuBanner from "@/components/RealtimeGpuBanner";
 import RemoteBridgeBanner from "@/components/RemoteBridgeBanner";
@@ -14,6 +16,7 @@ import SetupBarrier from "@/components/setup/SetupBarrier";
 import { REMOTE_HOST_ROUTES, useRemoteBridge } from "@/lib/bridge-mode";
 import { useI18n } from "@/lib/i18n";
 import { normalizeJobHref } from "@/lib/job-url";
+import { useNavLayout } from "@/lib/nav-layout";
 import { useSetup } from "@/lib/setup";
 import { workspaceScroll } from "@/lib/workspace-state";
 
@@ -109,6 +112,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname, remote]);
 
   const { isReady, loading } = useSetup();
+  const [navLayout] = useNavLayout();
+  const useSidebar = navLayout === "sidebar";
 
   // Keyboard easter egg: Left/Right arrows cycle infinitely through main screens
   // without repeating when held down, and without interfering with inputs/sliders/tabs.
@@ -146,12 +151,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const hidePage = pathname === "/realtime" && isReady && !remote;
   const fullWidthWorkspace = pathname === "/tensorboard" && !hostOnly && !showBarrier;
   const showNavigation = pathname !== "/setup" && (remote || pathname !== "/" || isReady);
-  const workspaceBottomPadding = "pb-[calc(1.25rem+env(safe-area-inset-bottom))]";
+  const workspaceBottomPadding =
+    useSidebar && showNavigation
+      ? "pb-[calc(7rem+env(safe-area-inset-bottom))]"
+      : "pb-[calc(1.25rem+env(safe-area-inset-bottom))]";
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden relative">
+      {showNavigation && useSidebar && <Sidebar />}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
-        {showNavigation && <TopToolbar />}
+        {showNavigation && !useSidebar && <TopToolbar />}
         <RemoteBridgeBanner />
         {pathname !== "/realtime" && <RealtimeGpuBanner />}
         <main
@@ -197,6 +206,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </PersistentWorkspace>
           )}
         </main>
+        {showNavigation && useSidebar && <BottomNav />}
       </div>
     </div>
   );
