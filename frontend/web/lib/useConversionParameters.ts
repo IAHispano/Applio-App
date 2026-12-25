@@ -28,6 +28,8 @@ export const CONVERSION_DEFAULTS: ConversionParameterValues = {
   formantTimbre: 1,
   cleanupMode: "off",
   cleanupStrength: 12,
+  hsvcAutoGain: true,
+  hsvcClarity: true,
 };
 
 /** Keep retired options from old presets and session drafts out of requests. */

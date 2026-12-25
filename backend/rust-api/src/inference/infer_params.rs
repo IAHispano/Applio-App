@@ -125,6 +125,19 @@ fn normalize(
         return Err(errors);
     };
     let mut output = Map::new();
+    let has_ref_audio = input
+        .get("hsvcRefAudio")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let native_hsvc_tts = tts
+        && input
+            .get("ttsMode")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| mode == "hsvc-native");
+    let native_voice_source = input
+        .get("hsttsVoiceSource")
+        .and_then(Value::as_str)
+        .unwrap_or("default");
     let fields = contract()
         .inference
         .iter()
@@ -133,15 +146,20 @@ fn normalize(
         if partial && !input.contains_key(&field.name) {
             continue;
         }
-        let model_optional = field.name == "pthPath" && !require_model;
+        let model_optional = field.name == "pthPath"
+            && (!require_model
+                || has_ref_audio
+                || (native_hsvc_tts && native_voice_source != "custom"));
+        let voice_optional = field.name == "ttsVoice" && native_hsvc_tts;
+        let allow_empty = model_optional || voice_optional;
         let value = input.get(&field.name).or(field.default.as_ref());
-        if model_optional && value.is_none() {
+        if allow_empty && value.is_none() {
             output.insert(field.name.clone(), json!(""));
             continue;
         }
         let result = value
             .ok_or_else(|| "Required".to_string())
-            .and_then(|value| validate(field, value, model_optional));
+            .and_then(|value| validate(field, value, allow_empty));
         match result {
             Ok(value) => {
                 output.insert(field.name.clone(), value);
@@ -269,6 +287,9 @@ pub fn common_cli_args(params: &Value) -> Vec<String> {
         {
             continue;
         }
+        if name == "hsvcRefAudio" && params[name].as_str().unwrap_or("").trim().is_empty() {
+            continue;
+        }
         let Some(value) = params.get(name) else {
             continue;
         };
@@ -282,7 +303,13 @@ pub fn common_cli_args(params: &Value) -> Vec<String> {
             }
         }
         if let Value::Bool(enabled) = value {
-            if *enabled {
+            if matches!(name.as_str(), "hsvcAutoGain" | "hsvcClarity") {
+                if *enabled {
+                    arguments.push(flag);
+                } else {
+                    arguments.push(format!("--no-{}", &flag[2..]));
+                }
+            } else if *enabled {
                 arguments.push(flag);
             }
         } else {
@@ -329,5 +356,44 @@ mod tests {
             assert!(args.contains(&"--formant-shifting".into()));
         }
         assert_eq!(overrides(&json!({"splitAudio": true})).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn hsvc_oneshot_and_native_tts_validation_preserves_rvc_defaults() {
+        let oneshot = inference(&json!({
+            "hsvcRefAudio": "ref.wav",
+            "hsvcAutoGain": false,
+            "hsvcClarity": true,
+            "f0Method": "auto"
+        }))
+        .unwrap();
+        assert_eq!(oneshot["pthPath"], "");
+        assert_eq!(oneshot["hsvcAutoGain"], false);
+        assert_eq!(oneshot["hsvcClarity"], true);
+        let args = common_cli_args(&oneshot);
+        assert!(args.contains(&"--no-hsvc-auto-gain".into()));
+        assert!(args.contains(&"--hsvc-clarity".into()));
+        assert!(args.contains(&"--hsvc-ref-audio".into()));
+
+        // Without hsvcRefAudio, pthPath remains required.
+        assert!(inference(&json!({})).is_err());
+
+        // Native HSVC TTS default/oneshot does not require pthPath or ttsVoice.
+        let native_default = tts(&json!({
+            "ttsMode": "hsvc-native",
+            "hsttsVoiceSource": "default",
+            "ttsText": "Hello"
+        }))
+        .unwrap();
+        assert_eq!(native_default["ttsMode"], "hsvc-native");
+        assert_eq!(native_default["hsttsSteps"], 12);
+
+        // Native HSVC TTS custom voice requires pthPath.
+        assert!(tts(&json!({
+            "ttsMode": "hsvc-native",
+            "hsttsVoiceSource": "custom",
+            "ttsText": "Hello"
+        }))
+        .is_err());
     }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Type, Upload } from "lucide-react";
+import { FileText, Sparkles, Type, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AudioWavePlayer from "@/components/AudioWavePlayer";
 import ConversionParameters from "@/components/ConversionParameters";
@@ -43,6 +43,21 @@ interface Voice {
   locale: string;
 }
 
+interface NativeTtsSpeaker {
+  id: string | number;
+  name: string;
+  languages?: string[];
+}
+
+interface NativeTtsOptions {
+  languages?: string[];
+  speakers?: NativeTtsSpeaker[];
+  default_speakers?: Record<string, string | number>;
+}
+
+type TtsMode = "edge-rvc" | "edge-hsvc" | "hsvc-native";
+type NativeVoiceSource = "default" | "custom" | "oneshot";
+
 export default function TtsForm() {
   const [voices, setVoices] = useWorkspaceState<Voice[]>("TtsForm:components:voices", []);
   const [models, setModels] = useWorkspaceState<string[]>(
@@ -50,6 +65,19 @@ export default function TtsForm() {
     () => cachedModels()?.models ?? [],
   );
   const { t } = useI18n();
+  const [ttsMode, setTtsMode] = useWorkspaceState<TtsMode>("TtsForm:components:ttsMode", "edge-rvc");
+  const [hsttsVoiceSource, setHsttsVoiceSource] = useWorkspaceState<NativeVoiceSource>(
+    "TtsForm:components:hsttsVoiceSource",
+    "default",
+  );
+  const [hsttsLanguage, setHsttsLanguage] = useWorkspaceState("TtsForm:components:hsttsLanguage", "en");
+  const [hsttsSpeaker, setHsttsSpeaker] = useWorkspaceState("TtsForm:components:hsttsSpeaker", "");
+  const [hsttsSteps, setHsttsSteps] = useWorkspaceState("TtsForm:components:hsttsSteps", 12);
+  const [hsttsRefFile, setHsttsRefFile] = useWorkspaceState<File | null>(
+    "TtsForm:components:hsttsRefFile",
+    null,
+  );
+  const [nativeOptions, setNativeOptions] = useState<NativeTtsOptions>({});
   const [text, setText] = useWorkspaceState("TtsForm:components:text", "");
   const [file, setFile] = useWorkspaceState<File | null>("TtsForm:components:file", null);
   const [textSource, setTextSource] = useWorkspaceState<"write" | "upload">(
@@ -155,6 +183,34 @@ export default function TtsForm() {
   }, []);
 
   useEffect(() => {
+    if (ttsMode !== "hsvc-native") return;
+    const decoderQuery =
+      hsttsVoiceSource === "custom" && pthPath ? `?decoder=${encodeURIComponent(pthPath)}` : "";
+    let cancelled = false;
+    apiGet<NativeTtsOptions>(`/api/tts/native-options${decoderQuery}`, { ttlMs: 10_000 })
+      .then((opts) => {
+        if (cancelled) return;
+        setNativeOptions(opts || {});
+        const langs = opts?.languages?.length ? opts.languages : ["en"];
+        const resolvedLang = langs.includes(hsttsLanguage) ? hsttsLanguage : langs[0];
+        if (resolvedLang !== hsttsLanguage) setHsttsLanguage(resolvedLang);
+        const list = (opts?.speakers || []).filter(
+          (s) => hsttsVoiceSource !== "default" || !s.languages?.length || s.languages.includes(resolvedLang),
+        );
+        const ids = list.map((s) => String(s.id));
+        if (list.length > 0 && !ids.includes(hsttsSpeaker)) {
+          const defSpk = opts?.default_speakers?.[resolvedLang];
+          const matched = list.find((s) => s.name === defSpk || String(s.id) === String(defSpk));
+          setHsttsSpeaker(String(matched ? matched.id : list[0].id));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ttsMode, hsttsVoiceSource, pthPath, hsttsLanguage, hsttsSpeaker, setHsttsLanguage, setHsttsSpeaker]);
+
+  useEffect(() => {
     const unsubscribe = onModelsChanged((models) => {
       setModels(models.models);
       setIndexes(models.indexes);
@@ -179,15 +235,32 @@ export default function TtsForm() {
       setError(t("Enter text or upload a .txt file."));
       return;
     }
+    const isNative = ttsMode === "hsvc-native";
+    if (isNative && hsttsVoiceSource === "oneshot" && !hsttsRefFile) {
+      setError(t("Upload a 3–10 s reference audio clip for One-Shot TTS."));
+      return;
+    }
     setBusy(true);
     try {
       const fd = new FormData();
+      fd.append("ttsMode", ttsMode);
       fd.append("ttsText", text);
       if (file) fd.append("txt_file", file);
-      fd.append("ttsVoice", voice);
+      fd.append("ttsVoice", isNative ? "" : voice);
       fd.append("ttsRate", String(rate));
-      fd.append("pthPath", pthPath);
-      fd.append("indexPath", indexPath);
+      fd.append("pthPath", isNative && hsttsVoiceSource !== "custom" ? "" : pthPath);
+      fd.append("indexPath", isNative ? "" : indexPath);
+      if (isNative) {
+        fd.append("hsttsVoiceSource", hsttsVoiceSource);
+        fd.append("hsttsLanguage", hsttsLanguage || "en");
+        if (hsttsVoiceSource !== "oneshot" && hsttsSpeaker) {
+          fd.append("hsttsSpeaker", hsttsSpeaker);
+        }
+        fd.append("hsttsSteps", String(hsttsSteps));
+        if (hsttsVoiceSource === "oneshot" && hsttsRefFile) {
+          fd.append("ref_audio", hsttsRefFile);
+        }
+      }
       for (const [key, value] of Object.entries(conversion.values)) {
         fd.append(key, String(value));
       }
@@ -201,19 +274,61 @@ export default function TtsForm() {
     }
   }
 
+  const isNative = ttsMode === "hsvc-native";
+  const needsVoiceModel = !isNative || hsttsVoiceSource === "custom";
+  const nativeLanguages = nativeOptions.languages?.length ? nativeOptions.languages : ["en"];
+  const nativeSpeakers = (nativeOptions.speakers || []).filter(
+    (s) => hsttsVoiceSource !== "default" || !s.languages?.length || s.languages.includes(hsttsLanguage),
+  );
   const disabledReason = !conversion.loaded
     ? t("Loading model settings…")
-    : !pthPath
-      ? t("Select a voice model.")
-      : !text.trim() && !file
-        ? t("Enter text or upload a .txt file.")
-        : "";
+    : isNative && hsttsVoiceSource === "oneshot" && !hsttsRefFile
+      ? t("Upload a 3–10 s reference audio clip for One-Shot TTS.")
+      : needsVoiceModel && !pthPath
+        ? t("Select a voice model.")
+        : !text.trim() && !file
+          ? t("Enter text or upload a .txt file.")
+          : "";
   const resultModel = job?.params?.pthPath;
 
   return (
     <div className="space-y-4">
       <form onSubmit={onSubmit} className="card-stack">
-        <div className="grid grid-cols-1 xl:grid-cols-2 card-grid">
+        <Card className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--heading)] m-0">{t("Speech Engine")}</h2>
+              <p className="field-help m-0 mt-0.5">{t(SETTING_HELP.ttsMode)}</p>
+            </div>
+            <SegmentedControl
+              value={ttsMode}
+              onChange={setTtsMode}
+              ariaLabel={t("Speech Engine")}
+              options={[
+                { value: "edge-rvc", label: t("Edge TTS + RVC") },
+                { value: "edge-hsvc", label: t("Edge TTS + HSVC") },
+                { value: "hsvc-native", label: t("Native HSVC"), icon: Sparkles },
+              ]}
+            />
+          </div>
+          {isNative && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-[var(--border)]">
+              <span className="text-xs font-medium text-[var(--muted)]">{t("Native Voice Source")}</span>
+              <SegmentedControl
+                value={hsttsVoiceSource}
+                onChange={setHsttsVoiceSource}
+                ariaLabel={t("Native Voice Source")}
+                options={[
+                  { value: "default", label: t("Default Voices") },
+                  { value: "custom", label: t("Custom Model (Trained)") },
+                  { value: "oneshot", label: t("One-Shot (Reference Audio)") },
+                ]}
+              />
+            </div>
+          )}
+        </Card>
+
+        <div className={`grid grid-cols-1 ${needsVoiceModel ? "xl:grid-cols-2" : ""} card-grid`}>
           {/* Card 1: Speech Synthesis Source */}
           <Card as="section" className="space-y-4">
             <CardHeader
@@ -221,15 +336,23 @@ export default function TtsForm() {
               title={t("Speech Synthesis Source")}
               step={1}
               description={t(
-                "Enter text or upload a text file to synthesize speech before voice conversion.",
+                isNative
+                  ? "Synthesize 48 kHz speech directly offline with Native HSVC (HSTTS)."
+                  : "Enter text or upload a text file to synthesize speech before voice conversion.",
               )}
               action={
-                <Badge variant="neutral" size="sm">
-                  {voices.length} {t("voices available")}
-                </Badge>
+                !isNative ? (
+                  <Badge variant="neutral" size="sm">
+                    {voices.length} {t("voices available")}
+                  </Badge>
+                ) : (
+                  <Badge variant="info" size="sm">
+                    HSTTS V5
+                  </Badge>
+                )
               }
             />
-            {voicesError && (
+            {voicesError && !isNative && (
               <Alert variant="error" onDismiss={() => setVoicesError("")}>
                 {voicesError}
               </Alert>
@@ -275,57 +398,140 @@ export default function TtsForm() {
                 </FormField>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                <FormField label={t("Reading voice")} htmlFor="tts-voice-select">
-                  <CustomSelect
-                    id="tts-voice-select"
-                    value={voice}
-                    onChange={(e) => setVoice(e.target.value)}
-                    className="w-full mt-1"
-                    searchable
-                    description={t("Spoken voice that reads your text and sets pronunciation and accent.")}
-                    options={voices.map((v) => ({
-                      value: v.shortName,
-                      label: `${v.friendlyName} (${v.gender})`,
-                    }))}
-                  />
-                </FormField>
-
-                <div>
-                  <SliderField
-                    id="tts-speaking-rate"
-                    label={t("TTS Speed")}
-                    value={rate}
-                    min={-100}
-                    max={100}
-                    step={1}
-                    unit="%"
-                    onChange={setRate}
-                    description={t(SETTING_HELP.ttsSpeed)}
-                  />
+              {isNative ? (
+                <div className="space-y-4 pt-2">
+                  {hsttsVoiceSource === "oneshot" && (
+                    <FormField
+                      label={t("Reference Audio (3–10 s target voice)")}
+                      htmlFor="tts-hstts-ref-audio"
+                      description={t("Upload a 3–10 s clip to clone its timbre and prosody.")}
+                    >
+                      <FileInput
+                        id="tts-hstts-ref-audio"
+                        accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a"
+                        onFileSelect={setHsttsRefFile}
+                      />
+                    </FormField>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormField label={t("Native TTS Language")} htmlFor="tts-hstts-lang">
+                      <CustomSelect
+                        id="tts-hstts-lang"
+                        value={hsttsLanguage}
+                        onChange={(e) => setHsttsLanguage(e.target.value)}
+                        className="w-full mt-1"
+                      >
+                        {nativeLanguages.map((code) => (
+                          <option key={code} value={code}>
+                            {code.toUpperCase()}
+                          </option>
+                        ))}
+                      </CustomSelect>
+                    </FormField>
+                    {hsttsVoiceSource !== "oneshot" && (
+                      <FormField label={t("Native Speaker")} htmlFor="tts-hstts-speaker">
+                        <CustomSelect
+                          id="tts-hstts-speaker"
+                          value={hsttsSpeaker}
+                          onChange={(e) => setHsttsSpeaker(e.target.value)}
+                          className="w-full mt-1"
+                        >
+                          {nativeSpeakers.length > 0 ? (
+                            nativeSpeakers.map((s) => (
+                              <option key={String(s.id)} value={String(s.id)}>
+                                {s.name} ({s.id})
+                              </option>
+                            ))
+                          ) : (
+                            <option value="0">0</option>
+                          )}
+                        </CustomSelect>
+                      </FormField>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <SliderField
+                      id="tts-hstts-steps"
+                      label={t("Sampling Steps")}
+                      value={hsttsSteps}
+                      min={4}
+                      max={32}
+                      step={1}
+                      onChange={setHsttsSteps}
+                      description={t(SETTING_HELP.hsttsSteps)}
+                    />
+                    <SliderField
+                      id="tts-speaking-rate"
+                      label={t("TTS Speed")}
+                      value={rate}
+                      min={-100}
+                      max={100}
+                      step={1}
+                      unit="%"
+                      onChange={setRate}
+                      description={t(SETTING_HELP.ttsSpeed)}
+                    />
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                  <FormField label={t("Reading voice")} htmlFor="tts-voice-select">
+                    <CustomSelect
+                      id="tts-voice-select"
+                      value={voice}
+                      onChange={(e) => setVoice(e.target.value)}
+                      className="w-full mt-1"
+                      searchable
+                      description={t("Spoken voice that reads your text and sets pronunciation and accent.")}
+                      options={voices.map((v) => ({
+                        value: v.shortName,
+                        label: `${v.friendlyName} (${v.gender})`,
+                      }))}
+                    />
+                  </FormField>
+
+                  <div>
+                    <SliderField
+                      id="tts-speaking-rate"
+                      label={t("TTS Speed")}
+                      value={rate}
+                      min={-100}
+                      max={100}
+                      step={1}
+                      unit="%"
+                      onChange={setRate}
+                      description={t(SETTING_HELP.ttsSpeed)}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </Card>
 
-          <VoiceModelCard
-            step={2}
-            title={t("Target voice")}
-            description={t("Voice model applied to the synthesized speech.")}
-            models={models}
-            selectedModel={pthPath}
-            indexes={indexes}
-            indexPath={indexPath}
-            indexSelectId="tts-index-file"
-            onSelect={(selected) => handleModelSelect(selected, indexes)}
-            onUnload={handleUnloadModel}
-            onRefresh={loadModels}
-            onOpen={() => loadModels(false)}
-            onIndexChange={setIndexPath}
-            speakers={speakers}
-            sid={sid}
-            onSpeakerChange={setSid}
-          />
+          {needsVoiceModel && (
+            <VoiceModelCard
+              step={2}
+              title={t("Target voice")}
+              description={t(
+                isNative
+                  ? "Select your fine-tuned HSVC voice checkpoint."
+                  : "Voice model applied to the synthesized speech.",
+              )}
+              models={models}
+              selectedModel={pthPath}
+              indexes={indexes}
+              indexPath={indexPath}
+              indexSelectId="tts-index-file"
+              onSelect={(selected) => handleModelSelect(selected, indexes)}
+              onUnload={handleUnloadModel}
+              onRefresh={loadModels}
+              onOpen={() => loadModels(false)}
+              onIndexChange={setIndexPath}
+              speakers={speakers}
+              sid={sid}
+              onSpeakerChange={setSid}
+            />
+          )}
         </div>
 
         <ConversionParameters

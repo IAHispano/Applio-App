@@ -1,13 +1,22 @@
 "use client";
 
-import { AudioWaveform } from "lucide-react";
+import { AudioWaveform, Music, Sparkles } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AudioWavePlayer from "@/components/AudioWavePlayer";
 import ConversionParameters from "@/components/ConversionParameters";
 import ConversionStatusCard from "@/components/ConversionStatusCard";
 import type { ModelMetadata } from "@/components/models/ModelInfoCard";
-import { Alert, Badge, Card, CardHeader } from "@/components/ui";
+import {
+  Alert,
+  Badge,
+  Card,
+  CardHeader,
+  FileInput,
+  FormField,
+  SegmentedControl,
+  ToggleField,
+} from "@/components/ui";
 import AudioDropzone from "@/components/ui/AudioDropzone";
 import { EMBEDDER_MODELS } from "@/components/ui/PitchMethodSelect";
 import VoiceModelCard from "@/components/VoiceModelCard";
@@ -53,6 +62,18 @@ export default function InferenceForm({
   const [pthPath, setPthPath] = useWorkspaceState("InferenceForm:components:pthPath", "");
   const [indexPath, setIndexPath] = useWorkspaceState("InferenceForm:components:indexPath", "");
   const [sid, setSid] = useWorkspaceState("InferenceForm:components:sid", 0);
+  const [voiceMode, setVoiceMode] = useWorkspaceState<"trained" | "oneshot">(
+    "InferenceForm:components:voiceMode",
+    "trained",
+  );
+  const [refAudioFile, setRefAudioFile] = useWorkspaceState<File | null>(
+    "InferenceForm:components:refAudioFile",
+    null,
+  );
+  const [oneshotUseCustomModel, setOneshotUseCustomModel] = useWorkspaceState(
+    "InferenceForm:components:oneshotUseCustomModel",
+    false,
+  );
 
   // Audio input states
   const [audioFile, setAudioFile] = useWorkspaceState<File | null>(
@@ -83,6 +104,8 @@ export default function InferenceForm({
     formantTimbre,
     cleanupMode,
     cleanupStrength,
+    hsvcAutoGain,
+    hsvcClarity,
   } = conversion.values;
   const { embedderModel: setEmbedderModel } = conversion.setters;
 
@@ -257,7 +280,12 @@ export default function InferenceForm({
       return;
     }
     setSubmitError("");
-    if (!pthPath) {
+    const isOneshot = voiceMode === "oneshot";
+    if (isOneshot && !refAudioFile) {
+      setSubmitError(t("Upload a 3–10 s target voice reference audio clip for HSVC One-Shot."));
+      return;
+    }
+    if ((!isOneshot || oneshotUseCustomModel) && !pthPath) {
       setSubmitError(t("Please select a voice model."));
       return;
     }
@@ -269,8 +297,9 @@ export default function InferenceForm({
     const fd = new FormData();
     if (audioFile) fd.append("audio", audioFile);
     if (inputPath) fd.append("inputPath", inputPath);
-    fd.append("pthPath", pthPath);
-    fd.append("indexPath", indexPath);
+    if (isOneshot && refAudioFile) fd.append("ref_audio", refAudioFile);
+    fd.append("pthPath", !isOneshot || oneshotUseCustomModel ? pthPath : "");
+    fd.append("indexPath", !isOneshot || oneshotUseCustomModel ? indexPath : "");
     fd.append("pitch", String(pitch));
     fd.append("indexRate", String(indexRate));
     fd.append("volumeEnvelope", String(volumeEnvelope));
@@ -290,6 +319,8 @@ export default function InferenceForm({
     fd.append("sid", String(sid));
     fd.append("cleanupMode", cleanupMode);
     fd.append("cleanupStrength", String(cleanupStrength));
+    fd.append("hsvcAutoGain", String(hsvcAutoGain));
+    fd.append("hsvcClarity", String(hsvcClarity));
 
     if (formantShifting) {
       fd.append("formantShifting", "true");
@@ -317,13 +348,16 @@ export default function InferenceForm({
   const awaitingJob = Boolean(jobId && !job && !jobError);
   const isConverting = submitting || jobActive || awaitingJob;
 
+  const isOneshot = voiceMode === "oneshot";
   const disabledReason = !conversion.loaded
     ? t("Loading model settings…")
-    : !pthPath
-      ? t("Select a voice model.")
-      : !audioFile && !inputPath
-        ? t("Upload an audio file or select a sample from your library.")
-        : "";
+    : isOneshot && !refAudioFile
+      ? t("Upload a 3–10 s target voice reference audio clip for HSVC One-Shot.")
+      : (!isOneshot || oneshotUseCustomModel) && !pthPath
+        ? t("Select a voice model.")
+        : !audioFile && !inputPath
+          ? t("Upload an audio file or select a sample from your library.")
+          : "";
 
   return (
     <form onSubmit={onSubmit} className="card-stack w-full max-w-[1920px] mx-auto">
@@ -339,25 +373,68 @@ export default function InferenceForm({
       {/* Top Grid: Model & Audio Input */}
       <div className="grid grid-cols-1 xl:grid-cols-12 card-grid items-stretch">
         {/* Voice Model Selector (5 cols, 4 on 2xl) */}
-        <div className="xl:col-span-5 2xl:col-span-4 space-y-4 h-full">
-          <VoiceModelCard
-            step={1}
-            className="h-full"
-            models={models}
-            selectedModel={pthPath}
-            indexes={indexes}
-            indexPath={indexPath}
-            indexSelectId="infer-index-file"
-            onSelect={handleModelSelect}
-            onUnload={handleUnloadModel}
-            onRefresh={loadAvailableModels}
-            onOpen={() => loadAvailableModels(false)}
-            onIndexChange={handleIndexSelect}
-            speakers={speakers}
-            sid={sid}
-            onSpeakerChange={setSid}
-            onMetadata={handleModelMetadata}
+        <div className="xl:col-span-5 2xl:col-span-4 space-y-4 h-full flex flex-col">
+          <SegmentedControl
+            value={voiceMode}
+            onChange={setVoiceMode}
+            ariaLabel={t("Voice Mode")}
+            options={[
+              { value: "trained", label: t("Trained Model"), icon: Music },
+              { value: "oneshot", label: t("HSVC One-Shot"), icon: Sparkles },
+            ]}
           />
+          {isOneshot && (
+            <Card className="space-y-3">
+              <CardHeader
+                step={1}
+                icon={<Sparkles size={18} className="text-white" />}
+                title={t("HSVC V5 One-Shot")}
+                description={t("Clone any voice from a 3–10 s reference clip without training.")}
+              />
+              <FormField
+                label={t("Target Voice Reference (3–10 s audio)")}
+                htmlFor="infer-hsvc-ref-audio"
+                description={t(
+                  "Upload a clean 3–10 s recording of the target voice. Uses HSVC V5 Base zero-shot automatically.",
+                )}
+              >
+                <FileInput
+                  id="infer-hsvc-ref-audio"
+                  accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a"
+                  onFileSelect={setRefAudioFile}
+                />
+              </FormField>
+              <ToggleField
+                id="infer-oneshot-custom-model"
+                label={t("Apply to selected HSVC model")}
+                checked={oneshotUseCustomModel}
+                onChange={setOneshotUseCustomModel}
+                description={t(
+                  "Transfer vocal color onto a chosen fine-tuned HSVC model instead of HSVC V5 Base.",
+                )}
+              />
+            </Card>
+          )}
+          {(!isOneshot || oneshotUseCustomModel) && (
+            <VoiceModelCard
+              step={isOneshot ? undefined : 1}
+              className="flex-1"
+              models={models}
+              selectedModel={pthPath}
+              indexes={indexes}
+              indexPath={indexPath}
+              indexSelectId="infer-index-file"
+              onSelect={handleModelSelect}
+              onUnload={handleUnloadModel}
+              onRefresh={loadAvailableModels}
+              onOpen={() => loadAvailableModels(false)}
+              onIndexChange={handleIndexSelect}
+              speakers={speakers}
+              sid={sid}
+              onSpeakerChange={setSid}
+              onMetadata={handleModelMetadata}
+            />
+          )}
         </div>
 
         {/* Audio Input & Drag & Drop Zone (7 cols, 8 on 2xl) */}

@@ -216,7 +216,7 @@ impl EngineRuntime {
         let backend = env("APPLIO_BACKEND_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| code.join("backend/applio"));
-        if !backend.join("rvc/configs/config.py").is_file() {
+        if !backend.join("backend/configs/config.py").is_file() {
             bail!("Applio backend missing. Run: git submodule update --init --recursive");
         }
         let python = python
@@ -261,18 +261,20 @@ impl EngineRuntime {
             .is_some_and(|arg| arg.replace('\\', "/").starts_with("uvr/"));
         if let Some(script) = args.first().and_then(|arg| arg.to_str()) {
             let script = script.replace('\\', "/");
-            if script == "rvc/infer/infer.py" {
+            if script == "backend/infer/infer.py" || script == "rvc/infer/infer.py" {
                 args[0] = self
                     .code
                     .join("backend/python/inference/runtime.py")
                     .into_os_string();
                 args.insert(1, "infer".into());
-            } else if script.starts_with("rvc/") && script.ends_with(".py") {
-                args[0] = self.backend.join(script).into_os_string();
             } else if (script.starts_with("backend/python/") || script.starts_with("uvr/"))
                 && script.ends_with(".py")
             {
                 args[0] = self.code.join(script).into_os_string();
+            } else if (script.starts_with("backend/") || script.starts_with("rvc/"))
+                && script.ends_with(".py")
+            {
+                args[0] = self.backend.join(script).into_os_string();
             }
         }
         let mut spec = CommandSpec::new(&self.python, &self.data).args(args);
@@ -295,7 +297,7 @@ impl EngineRuntime {
         ] {
             spec.env.insert(key.into(), value.to_owned());
         }
-        let mut python_path = vec![self.backend.clone(), self.code.clone()];
+        let mut python_path = vec![self.code.clone(), self.backend.clone()];
         if let Some(existing) = std::env::var_os("PYTHONPATH") {
             python_path.extend(std::env::split_paths(&existing));
         }
@@ -415,7 +417,8 @@ impl EngineRuntime {
     }
 
     pub(crate) fn missing_default_pretrains(&self) -> usize {
-        let root = self.data.join("rvc/models/pretraineds");
+        let modern = self.data.join("models/pretraineds/rvc");
+        let legacy = self.data.join("rvc/models/pretraineds");
         [
             ("hifi-gan", &[32, 40, 48][..]),
             ("refinegan", &[24, 32][..]),
@@ -427,8 +430,11 @@ impl EngineRuntime {
             })
         })
         .filter(|file| {
-            !std::fs::metadata(root.join(file))
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+            let exists = |root: &Path| {
+                std::fs::metadata(root.join(file))
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+            };
+            !exists(&modern) && !exists(&legacy)
         })
         .count()
     }
@@ -519,7 +525,7 @@ mod tests {
     #[test]
     fn python_commands_enforce_safe_checkpoint_loading_after_environment_merging() {
         let root = tempfile::tempdir().unwrap();
-        let backend = root.path().join("backend/applio/rvc/configs");
+        let backend = root.path().join("backend/applio/backend/configs");
         std::fs::create_dir_all(&backend).unwrap();
         std::fs::write(backend.join("config.py"), "").unwrap();
         std::fs::create_dir_all(root.path().join("assets")).unwrap();

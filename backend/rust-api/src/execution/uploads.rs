@@ -64,6 +64,22 @@ pub fn audio_rule() -> Vec<UploadRule> {
         max_files: 1,
     }]
 }
+pub fn inference_rules() -> Vec<UploadRule> {
+    vec![
+        UploadRule {
+            name: "audio",
+            extensions: AUDIO_EXTENSIONS,
+            max_bytes: 200 * 1024 * 1024,
+            max_files: 1,
+        },
+        UploadRule {
+            name: "ref_audio",
+            extensions: AUDIO_EXTENSIONS,
+            max_bytes: 200 * 1024 * 1024,
+            max_files: 1,
+        },
+    ]
+}
 pub fn text_rule() -> Vec<UploadRule> {
     vec![UploadRule {
         name: "txt_file",
@@ -71,6 +87,22 @@ pub fn text_rule() -> Vec<UploadRule> {
         max_bytes: 5 * 1024 * 1024,
         max_files: 1,
     }]
+}
+pub fn tts_rules() -> Vec<UploadRule> {
+    vec![
+        UploadRule {
+            name: "txt_file",
+            extensions: &["txt"],
+            max_bytes: 5 * 1024 * 1024,
+            max_files: 1,
+        },
+        UploadRule {
+            name: "ref_audio",
+            extensions: AUDIO_EXTENSIONS,
+            max_bytes: 200 * 1024 * 1024,
+            max_files: 1,
+        },
+    ]
 }
 pub fn blend_rules() -> Vec<UploadRule> {
     ["pth_file_1", "pth_file_2"]

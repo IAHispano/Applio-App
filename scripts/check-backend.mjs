@@ -9,7 +9,7 @@ const backend = path.join(root, "backend", "applio");
 const development = process.argv.includes("--dev");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf-8" }).trim();
 try {
-  for (const file of ["core.py", "rvc/configs/config.py", "requirements-engine.txt"]) {
+  for (const file of ["core.py", "backend/configs/config.py", "requirements-engine.txt"]) {
     if (!fs.existsSync(path.join(backend, file))) throw new Error(`Missing ${file}`);
   }
   const pinned = git("ls-files", "--stage", "backend/applio").match(/^160000 ([a-f0-9]+) /)?.[1];
@@ -30,13 +30,13 @@ try {
       backend,
       "ls-files",
       ...(development ? ["--cached", "--others", "--exclude-standard"] : []),
-      "rvc",
+      "backend",
       "core.py",
       "requirements-engine.txt",
       "assets/config_template.json",
     ).split("\n"),
   )) {
-    if (!file || file.endsWith(".gitkeep") || file.startsWith("rvc/models/")) continue;
+    if (!file || file.endsWith(".gitkeep") || file.startsWith("models/") || file.startsWith("rvc/models/")) continue;
     if (development && !fs.existsSync(path.join(backend, file))) continue;
     files[file] = createHash("sha256")
       .update(fs.readFileSync(path.join(backend, file)))

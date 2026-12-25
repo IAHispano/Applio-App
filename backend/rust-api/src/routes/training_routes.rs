@@ -130,30 +130,39 @@ async fn pretraineds(State(state): State<Arc<Training>>) -> Result<Json<Value>, 
     let runtime = state.engine.runtime.clone();
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
         let mut found = Vec::new();
-        walk(
-            &runtime.data.join("rvc/models/pretraineds/custom"),
-            &["pth"],
-            false,
-            &mut found,
-        )?;
+        for dir in ["models/pretraineds/custom", "rvc/models/pretraineds/custom"] {
+            walk(&runtime.data.join(dir), &["pth"], false, &mut found)?;
+        }
         found.sort();
-        let g: Vec<_> = found
+        found.dedup();
+        let names_lower: std::collections::HashSet<String> = found
             .iter()
-            .filter(|file| {
+            .map(|file| {
                 file.file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
-                    .contains('G')
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        let g: Vec<_> = found
+            .iter()
+            .filter(|file| {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let low = name.to_ascii_lowercase();
+                let stem = low.strip_suffix(".pth").unwrap_or(&low);
+                let is_hsvc_disc = low.ends_with("_d.pth");
+                let is_hsvc_gen = !is_hsvc_disc
+                    && (low.contains("hsvc") || names_lower.contains(&format!("{stem}_d.pth")));
+                name.contains('G') || is_hsvc_gen
             })
             .map(|file| runtime.repo_relative(file))
             .collect();
         let d: Vec<_> = found
             .iter()
             .filter(|file| {
-                file.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .contains('D')
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let low = name.to_ascii_lowercase();
+                name.contains('D') || low.ends_with("_d.pth")
             })
             .map(|file| runtime.repo_relative(file))
             .collect();
@@ -164,21 +173,23 @@ async fn pretraineds(State(state): State<Arc<Training>>) -> Result<Json<Value>, 
     .map_err(Error::internal)
 }
 async fn embedders(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> {
-    let directory = state
-        .engine
-        .runtime
-        .data
-        .join("rvc/models/embedders/embedders_custom");
     let mut found = Vec::new();
-    if directory.is_dir() {
-        for entry in std::fs::read_dir(directory).map_err(Error::internal)? {
-            let entry = entry.map_err(Error::internal)?;
-            if entry.file_type().map_err(Error::internal)?.is_dir() {
-                found.push(entry.file_name().to_string_lossy().into_owned());
+    for rel in [
+        "models/embedders/embedders_custom",
+        "rvc/models/embedders/embedders_custom",
+    ] {
+        let directory = state.engine.runtime.data.join(rel);
+        if directory.is_dir() {
+            for entry in std::fs::read_dir(directory).map_err(Error::internal)? {
+                let entry = entry.map_err(Error::internal)?;
+                if entry.file_type().map_err(Error::internal)?.is_dir() {
+                    found.push(entry.file_name().to_string_lossy().into_owned());
+                }
             }
         }
     }
     found.sort();
+    found.dedup();
     Ok(Json(json!({"embedders":found})))
 }
 async fn gpus(State(state): State<Arc<Training>>) -> Result<Json<Value>, Error> {
@@ -214,8 +225,15 @@ async fn exports(State(state): State<Arc<Training>>) -> Result<Json<Value>, Erro
         let mut models: Vec<_> = files
             .iter()
             .filter(|file| {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let low = name.to_ascii_lowercase();
                 file.extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("pth"))
+                    && !name.starts_with("G_")
+                    && !name.starts_with("D_")
+                    && !low.ends_with("_d.pth")
+                    && !low.ends_with("_ref_encoder.pth")
+                    && !low.ends_with("_ref_encoder_fp16.pth")
             })
             .map(|file| runtime.model_relative(file))
             .collect();
@@ -389,11 +407,7 @@ async fn upload_pretrained(
     )
     .await?;
     let file = input.files.get("file").context("Upload a .pth file.")?;
-    let root = state
-        .engine
-        .runtime
-        .data
-        .join("rvc/models/pretraineds/custom");
+    let root = state.engine.runtime.data.join("models/pretraineds/custom");
     tokio::fs::create_dir_all(&root)
         .await
         .map_err(Error::internal)?;
@@ -446,7 +460,7 @@ async fn upload_embedder(
             .engine
             .runtime
             .data
-            .join("rvc/models/embedders/embedders_custom"),
+            .join("models/embedders/embedders_custom"),
         &folder,
     )
     .await?;
@@ -515,26 +529,67 @@ async fn start(state: Arc<Training>, request: Request, kind: &'static str) -> Ac
         }
         selected["datasetPath"] = json!(dataset);
     }
-    if kind == "train" || kind == "pipeline" {
-        let vocoder = string(&saved, "vocoder");
-        let allowed = if vocoder == "RefineGAN" {
-            &["24000", "32000"][..]
-        } else {
-            &["32000", "40000", "48000"][..]
-        };
-        if !allowed.contains(&string(&saved, "sampleRate").as_str()) {
-            return Err(Error::input(format!(
-                "sampleRate must be one of {} for {vocoder}",
-                allowed.join(", ")
-            )));
-        }
-        if saved["customPretrained"] == true
-            && (string(&saved, "gPretrainedPath").is_empty()
-                || string(&saved, "dPretrainedPath").is_empty())
-        {
+    if kind == "preprocess" && !params::is_hsvc(&saved) {
+        let rate = string(&saved, "sampleRate");
+        if !["32000", "40000", "48000"].contains(&rate.as_str()) {
             return Err(Error::input(
-                "gPretrainedPath and dPretrainedPath are required with customPretrained.",
+                "sampleRate must be one of 32000, 40000, 48000 for RVC",
             ));
+        }
+    }
+    if kind == "preprocess" && params::is_hsvc(&saved) {
+        let rate = string(&saved, "sampleRate");
+        let valid_sr = rate.eq_ignore_ascii_case("auto")
+            || rate
+                .parse::<u32>()
+                .is_ok_and(|v| (16000..=48000).contains(&v));
+        if !valid_sr {
+            return Err(Error::input(
+                "sampleRate must be 'auto' or between 16000 and 48000 Hz for HSVC",
+            ));
+        }
+    }
+    if kind == "train" || kind == "pipeline" {
+        let is_hsvc = params::is_hsvc(&saved);
+        if is_hsvc {
+            selected["architecture"] = json!("HSVC");
+            selected["vocoder"] = json!("HSVC");
+            let rate = string(&saved, "sampleRate");
+            let valid_sr = rate.eq_ignore_ascii_case("auto")
+                || rate
+                    .parse::<u32>()
+                    .is_ok_and(|v| (16000..=48000).contains(&v));
+            if !valid_sr {
+                return Err(Error::input(
+                    "sampleRate must be 'auto' or between 16000 and 48000 Hz for HSVC",
+                ));
+            }
+            if saved["customPretrained"] == true && string(&saved, "gPretrainedPath").is_empty() {
+                return Err(Error::input(
+                    "gPretrainedPath is required with customPretrained.",
+                ));
+            }
+        } else {
+            let vocoder = string(&saved, "vocoder");
+            let allowed = if vocoder == "RefineGAN" {
+                &["24000", "32000"][..]
+            } else {
+                &["32000", "40000", "48000"][..]
+            };
+            if !allowed.contains(&string(&saved, "sampleRate").as_str()) {
+                return Err(Error::input(format!(
+                    "sampleRate must be one of {} for {vocoder}",
+                    allowed.join(", ")
+                )));
+            }
+            if saved["customPretrained"] == true
+                && (string(&saved, "gPretrainedPath").is_empty()
+                    || string(&saved, "dPretrainedPath").is_empty())
+            {
+                return Err(Error::input(
+                    "gPretrainedPath and dPretrainedPath are required with customPretrained.",
+                ));
+            }
         }
     }
     let mut saved = saved;
@@ -571,7 +626,7 @@ fn progress(engine: &NativeEngine, id: &str, line: &str, total: u64) {
     static EPOCH: OnceLock<Regex> = OnceLock::new();
     static BATCH: OnceLock<Regex> = OnceLock::new();
     let epoch = EPOCH
-        .get_or_init(|| Regex::new(r"(?i)epoch[=:]\s*(\d+)").unwrap())
+        .get_or_init(|| Regex::new(r"(?i)epoch(?:\s*[=:]\s*|\s+)(\d+)").unwrap())
         .captures(line)
         .and_then(|capture| capture[1].parse::<u64>().ok());
     let Some(epoch) = epoch.filter(|epoch| *epoch >= 1) else {
@@ -642,8 +697,87 @@ async fn pretrained(
     if p["pretrained"] != true {
         return Ok([String::new(), String::new()]);
     }
-    let vocoder = string(p, "vocoder");
+    let is_hsvc = params::is_hsvc(p);
+    let vocoder = if is_hsvc {
+        "HSVC".to_owned()
+    } else {
+        string(p, "vocoder")
+    };
     let rate = string(p, "sampleRate");
+    if is_hsvc {
+        if p["customPretrained"] == true {
+            let g_raw = string(p, "gPretrainedPath");
+            let d_raw = string(p, "dPretrainedPath");
+            let g_path = engine.runtime.resolve_user_path(&g_raw)?;
+            if !ready_file(&g_path) {
+                bail!("Custom pretrained HSVC generator file must exist and be non-empty.");
+            }
+            let d_str = if d_raw.trim().is_empty() {
+                String::new()
+            } else {
+                let d_path = engine.runtime.resolve_user_path(&d_raw)?;
+                if !ready_file(&d_path) {
+                    bail!("Custom pretrained HSVC discriminator file must exist and be non-empty.");
+                }
+                path_string(&d_path)
+            };
+            engine.jobs.log(
+                &job.id,
+                &format!("Using pretrained HSVC G: {}", g_path.display()),
+            );
+            if !d_str.is_empty() {
+                engine
+                    .jobs
+                    .log(&job.id, &format!("Using pretrained HSVC D: {d_str}"));
+            }
+            return Ok([path_string(&g_path), d_str]);
+        }
+        let hsvc_dir = engine.runtime.data.join("models/pretraineds/hsvc");
+        let paths = [
+            hsvc_dir.join("HSVC-Base-48k_v5_21M.pth"),
+            hsvc_dir.join("HSVC-Base-48k_v5_21M_d.pth"),
+        ];
+        if !paths.iter().all(|path| ready_file(path)) {
+            engine.jobs.log(
+                &job.id,
+                &format!(
+                    "Downloading default HSVC V5 pretrains (adapts to {rate}) before training..."
+                ),
+            );
+            step(
+                engine,
+                job,
+                token,
+                vec![
+                    "backend/python/downloads/prerequisites.py".into(),
+                    "--vocoder".into(),
+                    "HSVC".into(),
+                    "--sample-rate".into(),
+                    if rate.is_empty() {
+                        "auto".into()
+                    } else {
+                        rate.clone()
+                    },
+                ],
+                "Prerequisites installed successfully.",
+                "Downloading models…",
+                None,
+            )
+            .await?;
+        }
+        if !paths.iter().all(|path| ready_file(path)) {
+            bail!("Default HSVC pretrains are missing. Training cannot start without them.");
+        }
+        engine.jobs.log(
+            &job.id,
+            &format!("Using pretrained HSVC G: {}", paths[0].display()),
+        );
+        engine.jobs.log(
+            &job.id,
+            &format!("Using pretrained HSVC D: {}", paths[1].display()),
+        );
+        return Ok(paths.map(|path| path_string(&path)));
+    }
     let paths = if p["customPretrained"] == true {
         [
             engine
@@ -662,37 +796,53 @@ async fn pretrained(
         if !rates.contains(&rate.as_str()) {
             bail!("Unsupported pretrained: {vocoder} at {rate} Hz");
         }
-        let root = engine
+        let vocoder_dir = vocoder.to_lowercase();
+        let tag = rate.parse::<u32>()? / 1000;
+        let modern_root = engine
+            .runtime
+            .data
+            .join("models/pretraineds/rvc")
+            .join(&vocoder_dir);
+        let legacy_root = engine
             .runtime
             .data
             .join("rvc/models/pretraineds")
-            .join(vocoder.to_lowercase());
-        let tag = rate.parse::<u32>()? / 1000;
-        let paths = [
-            root.join(format!("f0G{tag}k.pth")),
-            root.join(format!("f0D{tag}k.pth")),
-        ];
+            .join(&vocoder_dir);
+        let pair = |root: &Path| {
+            [
+                root.join(format!("f0G{tag}k.pth")),
+                root.join(format!("f0D{tag}k.pth")),
+            ]
+        };
+        let mut paths = pair(&modern_root);
         if !paths.iter().all(|path| ready_file(path)) {
-            engine.jobs.log(
-                &job.id,
-                &format!("Downloading default {vocoder} pretrains ({rate} Hz) before training..."),
-            );
-            step(
-                engine,
-                job,
-                token,
-                vec![
-                    "backend/python/downloads/prerequisites.py".into(),
-                    "--vocoder".into(),
-                    vocoder.clone(),
-                    "--sample-rate".into(),
-                    rate.clone(),
-                ],
-                "Prerequisites installed successfully.",
-                "Downloading models…",
-                None,
-            )
-            .await?;
+            let legacy_paths = pair(&legacy_root);
+            if legacy_paths.iter().all(|path| ready_file(path)) {
+                paths = legacy_paths;
+            } else {
+                engine.jobs.log(
+                    &job.id,
+                    &format!(
+                        "Downloading default {vocoder} pretrains ({rate} Hz) before training..."
+                    ),
+                );
+                step(
+                    engine,
+                    job,
+                    token,
+                    vec![
+                        "backend/python/downloads/prerequisites.py".into(),
+                        "--vocoder".into(),
+                        vocoder.clone(),
+                        "--sample-rate".into(),
+                        rate.clone(),
+                    ],
+                    "Prerequisites installed successfully.",
+                    "Downloading models…",
+                    None,
+                )
+                .await?;
+            }
         }
         paths
     };
@@ -722,6 +872,7 @@ async fn run(
     let name = string(&p, "modelName");
     let directory = model_directory(&engine, &name)?;
     let pipeline = kind == "pipeline";
+    let is_hsvc = params::is_hsvc(&p);
     let pretrains = if kind == "train" || pipeline {
         pretrained(&engine, &job, &token, &p).await?
     } else {
@@ -729,25 +880,50 @@ async fn run(
     };
     let mut message = String::new();
     if kind == "preprocess" || pipeline {
-        if pipeline {
-            engine
-                .jobs
-                .log(&job.id, ">>> [1/4] Preprocessing Dataset...");
+        if is_hsvc {
+            if pipeline {
+                engine
+                    .jobs
+                    .log(&job.id, ">>> [1/3] Preparing Dataset (HSVC Single-Pass)...");
+            }
+            let stdout = step(
+                &engine,
+                &job,
+                &token,
+                params::hsvc_prepare(&p, &engine.runtime.logs, &engine.runtime.data),
+                "",
+                "Preprocessing dataset…",
+                None,
+            )
+            .await?;
+            message = stdout
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or("HSVC dataset prepared.")
+                .trim()
+                .into();
+        } else {
+            if pipeline {
+                engine
+                    .jobs
+                    .log(&job.id, ">>> [1/4] Preprocessing Dataset...");
+            }
+            let expected = format!("Model {name} preprocessed successfully.");
+            let stdout = step(
+                &engine,
+                &job,
+                &token,
+                params::preprocess(&p, &engine.runtime.logs),
+                &expected,
+                "Preprocessing dataset…",
+                None,
+            )
+            .await?;
+            message = stdout.trim().lines().last().unwrap_or("Done").trim().into();
         }
-        let expected = format!("Model {name} preprocessed successfully.");
-        let stdout = step(
-            &engine,
-            &job,
-            &token,
-            params::preprocess(&p, &engine.runtime.logs),
-            &expected,
-            "Preprocessing dataset…",
-            None,
-        )
-        .await?;
-        message = stdout.trim().lines().last().unwrap_or("Done").trim().into();
     }
-    if kind == "extract" || pipeline {
+    if kind == "extract" || (pipeline && !is_hsvc) {
         if pipeline {
             engine.jobs.log(&job.id, ">>> [2/4] Extracting Features...");
         }
@@ -771,8 +947,11 @@ async fn run(
             engine.jobs.log(
                 &job.id,
                 &format!(
-                    ">>> [3/4] Training Model ({} epochs, batch size {})...",
-                    p["totalEpoch"], p["batchSize"]
+                    ">>> {} Training {} Model ({} epochs, batch size {})...",
+                    if is_hsvc { "[2/3]" } else { "[3/4]" },
+                    if is_hsvc { "HSVC" } else { "RVC" },
+                    p["totalEpoch"],
+                    p["batchSize"]
                 ),
             );
         }
@@ -780,12 +959,17 @@ async fn run(
         let epochs = p["totalEpoch"]
             .as_u64()
             .context("Invalid training epoch count")?;
+        let expected_train = if is_hsvc {
+            String::new()
+        } else {
+            format!("Model {name} trained successfully.")
+        };
         step(
             &engine,
             &job,
             &token,
-            params::train(&p, &pretrains),
-            &format!("Model {name} trained successfully."),
+            params::train(&p, &pretrains, &engine.runtime.logs),
+            &expected_train,
             "Training model…",
             Some(epochs),
         )
@@ -807,7 +991,15 @@ async fn run(
                 &job.id,
                 &format!(
                     ">>> {}Generating Index ({})...",
-                    if pipeline { "[4/4] " } else { "" },
+                    if pipeline {
+                        if is_hsvc {
+                            "[3/3] "
+                        } else {
+                            "[4/4] "
+                        }
+                    } else {
+                        ""
+                    },
                     string(&p, "indexAlgorithm")
                 ),
             );
@@ -895,9 +1087,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, source) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/backend/configs/config.py", ""),
             (
-                "backend/applio/rvc/train/train.py",
+                "backend/applio/backend/architectures/rvc/train.py",
                 r#"
 import os
 import sys
@@ -912,7 +1104,7 @@ print(f"Model {name} trained successfully.")
 "#,
             ),
             (
-                "backend/applio/rvc/train/process/extract_index.py",
+                "backend/applio/backend/train/process/extract_index.py",
                 r#"
 import sys
 from pathlib import Path
@@ -971,5 +1163,43 @@ directory = Path(sys.argv[1])
             Some("logs/test-voice/test-voice.index")
         );
         assert!(result.result["indexPath"].is_null());
+    }
+
+    #[test]
+    fn training_schema_defaults_to_rvc_and_supports_hsvc() {
+        let rvc_defaults = params::normalize(
+            "train",
+            &json!({"modelName": "demo", "sampleRate": "40000"}),
+        )
+        .unwrap();
+        assert_eq!(rvc_defaults["architecture"], "RVC");
+        assert_eq!(rvc_defaults["vocoder"], "HiFi-GAN");
+        assert!(!params::is_hsvc(&rvc_defaults));
+
+        let hsvc = params::normalize(
+            "pipeline",
+            &json!({
+                "modelName": "demo-hsvc",
+                "datasetPath": "assets/datasets/demo",
+                "architecture": "HSVC",
+                "sampleRate": "auto",
+                "normalizationMode": "active_rms",
+                "f0Method": "hybrid",
+                "embedderModel": "spin-v2",
+                "vocoder": "HSVC"
+            }),
+        )
+        .unwrap();
+        assert!(params::is_hsvc(&hsvc));
+        assert_eq!(hsvc["sampleRate"], "auto");
+        let args = params::train(
+            &hsvc,
+            &["base.pth".into(), "base_d.pth".into()],
+            Path::new("/logs"),
+        );
+        assert_eq!(args[0], "-m");
+        assert_eq!(args[1], "hsvc.cli");
+        assert_eq!(args[2], "train");
+        assert!(args.contains(&"auto".into()));
     }
 }

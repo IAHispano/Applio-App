@@ -11,7 +11,7 @@ def main():
     backend = Path(
         os.environ.get("APPLIO_BACKEND_ROOT") or code_root / "backend" / "applio"
     )
-    sys.path[:0] = [str(backend), str(code_root)]
+    sys.path[:0] = [str(code_root), str(backend)]
     if sys.platform == "darwin":
         os.environ.setdefault("OMP_NUM_THREADS", "1")
         os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
@@ -26,7 +26,7 @@ def main():
     from backend.python.inference.optimized import install
 
     install()
-    runpy.run_module(f"rvc.infer.{mode}", run_name="__main__")
+    runpy.run_module(f"backend.infer.{mode}", run_name="__main__")
 
 
 if __name__ == "__main__":

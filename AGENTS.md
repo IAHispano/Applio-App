@@ -68,7 +68,7 @@ trace their imports and call sites rather than assuming this list is exhaustive.
 | Conversion and batch | `backend/applio/tabs/inference/inference.py` | `frontend/web/components/InferenceForm.tsx`, `BatchForm.tsx`, `ConversionParameters.tsx`; Rust `routes/processing_routes.rs`, `routes/batch_routes.rs`, `inference/infer_params.rs` |
 | Text to speech | `backend/applio/tabs/tts/tts.py` | `frontend/web/components/TtsForm.tsx`; Rust `routes/processing_routes.rs` and the shared inference contract |
 | Training | `backend/applio/tabs/train/train.py` | `frontend/web/app/train/page.tsx`; Rust `routes/training_routes.rs`, `training/training_params.rs`, `training/training_artifacts.rs` |
-| Realtime | `backend/applio/tabs/realtime/realtime.py`, `backend/applio/tabs/realtime/main.js`, `backend/applio/rvc/realtime/client.py` | `frontend/web/components/RealtimeWorkspace.tsx`, `frontend/web/lib/realtime-*.ts`; Rust `routes/realtime_routes.rs`, `execution/realtime.rs`; `backend/python/realtime/service.py` |
+| Realtime | `backend/applio/frontend/tabs/realtime/realtime.py`, `backend/applio/frontend/tabs/realtime/main.js`, `backend/applio/backend/realtime/client.py` | `frontend/web/components/RealtimeWorkspace.tsx`, `frontend/web/lib/realtime-*.ts`; Rust `routes/realtime_routes.rs`, `execution/realtime.rs`; `backend/python/realtime/service.py` |
 | Settings and model presets | `backend/applio/tabs/settings/`, inference preset callbacks, `rvc/lib/user_config.py` | `frontend/web/app/settings/page.tsx`, `frontend/web/lib/model-presets.ts`; Rust `routes/settings_routes.rs`, `execution/engine_runtime.rs` |
 
 Rust paths in this table are relative to `backend/rust-api/src`; component
@@ -126,7 +126,7 @@ than leaving uncommitted submodule changes that release checks will reject.
 - Use `ConfigStore` in Rust `execution/engine_runtime.rs` for desktop settings.
   Preserve template merging, existing user values, atomic writes, and the rule
   that installed package versions are not overridden by saved settings. Gradio
-  uses `backend/applio/rvc/lib/user_config.py`; respect its environment overrides.
+  uses `backend/applio/backend/lib/user_config.py`; respect its environment overrides.
 - Installed code, writable data, configuration, and model storage are separate.
   Follow Tauri `src/runtime.rs`, Rust `runtime/app_runtime.rs`, and `EngineRuntime`
   for their resolution. Reuse path validation and model-relative `logs/` aliases;

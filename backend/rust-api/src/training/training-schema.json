@@ -14,14 +14,61 @@
       "min": 1
     },
     {
-      "name": "sampleRate",
-      "default": "40000",
+      "name": "architecture",
+      "default": "RVC",
       "type": "enum",
       "values": [
-        "32000",
-        "40000",
-        "48000"
+        "RVC",
+        "HSVC"
       ]
+    },
+    {
+      "name": "sampleRate",
+      "default": "40000",
+      "type": "string"
+    },
+    {
+      "name": "gpu",
+      "default": "0",
+      "type": "string"
+    },
+    {
+      "name": "f0Method",
+      "default": "rmvpe",
+      "type": "enum",
+      "values": [
+        "crepe",
+        "rmvpe",
+        "rmvpe_high",
+        "fcpe",
+        "swift",
+        "swiftf0",
+        "hybrid"
+      ]
+    },
+    {
+      "name": "embedderModel",
+      "default": "spin-v2",
+      "type": "enum",
+      "values": [
+        "contentvec",
+        "spin",
+        "spin-v2",
+        "chinese-hubert-base",
+        "japanese-hubert-base",
+        "korean-hubert-base",
+        "custom"
+      ]
+    },
+    {
+      "name": "embedderModelCustom",
+      "optional": true,
+      "type": "string"
+    },
+    {
+      "name": "hsvcFilterBadSlices",
+      "default": true,
+      "type": "boolean"
     },
     {
       "name": "cpuCores",
@@ -51,7 +98,7 @@
       "default": 3,
       "type": "number",
       "min": 0.5,
-      "max": 5
+      "max": 12
     },
     {
       "name": "overlapLen",
@@ -67,7 +114,8 @@
       "values": [
         "none",
         "pre",
-        "post"
+        "post",
+        "active_rms"
       ]
     }
   ],
@@ -153,13 +201,23 @@
       "pattern": "^[^\\r\\n]*$"
     },
     {
+      "name": "architecture",
+      "default": "RVC",
+      "type": "enum",
+      "values": [
+        "RVC",
+        "HSVC"
+      ]
+    },
+    {
       "name": "vocoder",
       "default": "HiFi-GAN",
       "type": "enum",
       "values": [
         "HiFi-GAN",
         "MRF HiFi-GAN",
-        "RefineGAN"
+        "RefineGAN",
+        "HSVC"
       ]
     },
     {
@@ -289,14 +347,18 @@
       "min": 1
     },
     {
-      "name": "sampleRate",
-      "default": "40000",
+      "name": "architecture",
+      "default": "RVC",
       "type": "enum",
       "values": [
-        "32000",
-        "40000",
-        "48000"
+        "RVC",
+        "HSVC"
       ]
+    },
+    {
+      "name": "sampleRate",
+      "default": "40000",
+      "type": "string"
     },
     {
       "name": "cpuCores",
@@ -321,7 +383,7 @@
       "default": 3,
       "type": "number",
       "min": 0.5,
-      "max": 5
+      "max": 12
     },
     {
       "name": "overlapLen",
@@ -342,7 +404,8 @@
       "values": [
         "none",
         "pre",
-        "post"
+        "post",
+        "active_rms"
       ]
     },
     {
@@ -352,9 +415,17 @@
       "values": [
         "crepe",
         "rmvpe",
+        "rmvpe_high",
         "fcpe",
-        "swift"
+        "swift",
+        "swiftf0",
+        "hybrid"
       ]
+    },
+    {
+      "name": "hsvcFilterBadSlices",
+      "default": true,
+      "type": "boolean"
     },
     {
       "name": "embedderModel",
@@ -390,7 +461,8 @@
       "values": [
         "HiFi-GAN",
         "MRF HiFi-GAN",
-        "RefineGAN"
+        "RefineGAN",
+        "HSVC"
       ]
     },
     {

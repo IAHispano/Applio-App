@@ -22,6 +22,16 @@ export interface ModelMetadata {
   dataset_length?: string;
   speakers_id?: string | number;
   version?: string;
+  architecture?: string;
+}
+
+function formatSampleRate(sr?: string): string {
+  if (!sr || sr === "None") return "—";
+  const trimmed = sr.trim();
+  if (/k$/i.test(trimmed)) return `${trimmed.slice(0, -1)} kHz`;
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric) || numeric <= 0) return trimmed;
+  return `${numeric / 1000} kHz`;
 }
 
 interface ModelInfoCardProps {
@@ -88,6 +98,11 @@ export default function ModelInfoCard({
               {metadata && (
                 <Badge variant="success" size="sm" dot>
                   {t("Valid Checkpoint")}
+                </Badge>
+              )}
+              {metadata?.architecture && metadata.architecture !== "None" && (
+                <Badge variant={metadata.architecture === "HSVC" ? "info" : "neutral"} size="sm">
+                  {metadata.architecture}
                 </Badge>
               )}
               {metadata?.version && metadata.version !== "None" && (
@@ -173,10 +188,7 @@ export default function ModelInfoCard({
               label={t("Training Steps")}
               value={metadata.step && metadata.step !== "None" ? Number(metadata.step).toLocaleString() : "—"}
             />
-            <StatTile
-              label={t("Sample Rate")}
-              value={metadata.sr && metadata.sr !== "None" ? `${Number(metadata.sr) / 1000} kHz` : "—"}
-            />
+            <StatTile label={t("Sample Rate")} value={formatSampleRate(metadata.sr)} />
             <StatTile
               label={t("Pitch Guidance (F0)")}
               value={

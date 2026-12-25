@@ -118,6 +118,8 @@ export default function BatchForm() {
     formantTimbre,
     cleanupMode,
     cleanupStrength,
+    hsvcAutoGain,
+    hsvcClarity,
   } = conversion.values;
   const [sid, setSid] = useWorkspaceState("BatchForm:components:sid", 0);
   const { jobId, setJobId, activity } = usePersistentJob("batch", "batch");
@@ -339,6 +341,8 @@ export default function BatchForm() {
         formantTimbre,
         cleanupMode,
         cleanupStrength,
+        hsvcAutoGain,
+        hsvcClarity,
         sid: singleFile || selectedModels.length > 1 ? 0 : sid,
       });
       setJobId(id);

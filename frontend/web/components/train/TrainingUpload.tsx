@@ -73,7 +73,7 @@ export default function TrainingUpload({
           : kind === "pretrained"
             ? result.file
             : typeof result.folder === "string"
-              ? `rvc/models/embedders/embedders_custom/${result.folder}`
+              ? `models/embedders/embedders_custom/${result.folder}`
               : undefined;
       if (typeof path !== "string" || !path) throw new Error(t("Upload failed."));
       onUploaded(path);

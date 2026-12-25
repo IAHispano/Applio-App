@@ -132,7 +132,7 @@ def ensure_model_files(model, models_dir=None, logger=None):
             continue
         if os.path.isfile(model_path) and os.path.getsize(model_path) > 0:
             continue
-        from rvc.lib.tools.http_download import download_http
+        from backend.lib.tools.http_download import download_http
         from tqdm import tqdm
 
         with tqdm(unit="B", unit_scale=True, desc=filename) as bar:

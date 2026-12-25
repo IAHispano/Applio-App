@@ -1356,7 +1356,7 @@ mod tests {
     #[test]
     fn uv_downloads_use_resilient_defaults_and_preserve_overrides() {
         let root = tempfile::tempdir().unwrap();
-        let backend = root.path().join("backend/applio/rvc/configs");
+        let backend = root.path().join("backend/applio/backend/configs");
         std::fs::create_dir_all(&backend).unwrap();
         std::fs::write(backend.join("config.py"), "").unwrap();
         std::fs::create_dir_all(root.path().join("assets")).unwrap();

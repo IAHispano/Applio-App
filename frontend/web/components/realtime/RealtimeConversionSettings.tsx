@@ -110,7 +110,7 @@ export default function RealtimeConversionSettings({
             type="text"
             value={embedderCustom}
             onChange={(e) => setEmbedderCustom(e.target.value)}
-            placeholder="rvc/models/embedders/embedders_custom/my-embedder"
+            placeholder="models/embedders/embedders_custom/my-embedder"
             aria-describedby={`${"rt-custom-embedder"}-help`}
           />
           <SettingHelp text={t(SETTING_HELP.customEmbedder)} controlId={"rt-custom-embedder"} />

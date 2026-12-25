@@ -210,8 +210,8 @@ mod tests {
     async fn cleanup_preserves_active_files_and_directory_contents() {
         let root = tempfile::tempdir().unwrap();
         let code = root.path().join("code");
-        fs::create_dir_all(code.join("backend/applio/rvc/configs")).unwrap();
-        fs::write(code.join("backend/applio/rvc/configs/config.py"), "").unwrap();
+        fs::create_dir_all(code.join("backend/applio/backend/configs")).unwrap();
+        fs::write(code.join("backend/applio/backend/configs/config.py"), "").unwrap();
         fs::create_dir_all(code.join("assets")).unwrap();
         fs::write(code.join("assets/config_template.json"), "{}").unwrap();
         let runtime = EngineRuntime::with_environment(

@@ -1,5 +1,5 @@
 import json, torch
-from rvc.configs.config import get_gpu_info, get_number_of_gpus
+from backend.configs.config import get_gpu_info, get_number_of_gpus
 devices = []
 gpus = []
 if torch.cuda.is_available():

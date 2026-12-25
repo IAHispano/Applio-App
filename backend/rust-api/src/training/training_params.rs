@@ -60,9 +60,13 @@ fn fixed_one(value: f64) -> String {
     };
     format!("{}.{}", rounded / 10, rounded % 10)
 }
+pub fn is_hsvc(params: &Value) -> bool {
+    string(params, "architecture").eq_ignore_ascii_case("hsvc")
+        || string(params, "vocoder").eq_ignore_ascii_case("hsvc")
+}
 pub fn preprocess(params: &Value, logs: &Path) -> Vec<String> {
     vec![
-        "rvc/train/preprocess/preprocess.py".into(),
+        "backend/train/preprocess/preprocess.py".into(),
         logs.join(string(params, "modelName"))
             .to_string_lossy()
             .into_owned(),
@@ -76,9 +80,149 @@ pub fn preprocess(params: &Value, logs: &Path) -> Vec<String> {
         string(params, "normalizationMode"),
     ]
 }
+pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
+    let exp_dir = logs
+        .join(string(params, "modelName"))
+        .to_string_lossy()
+        .into_owned();
+    let embedder_raw = string(params, "embedderModel");
+    let embedder_label = if embedder_raw.is_empty() {
+        "spin-v2".to_owned()
+    } else {
+        embedder_raw
+    };
+    let embedder_custom = params["embedderModelCustom"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let chosen_label = if embedder_label == "custom" && !embedder_custom.is_empty() {
+        embedder_custom.clone()
+    } else {
+        embedder_label.clone()
+    };
+    let mut resolved_embedder = chosen_label.clone();
+    if embedder_label == "custom" && !embedder_custom.is_empty() {
+        let candidate = Path::new(&embedder_custom);
+        if candidate.is_dir() {
+            resolved_embedder = candidate.to_string_lossy().into_owned();
+        } else {
+            let under_data = data.join(&embedder_custom);
+            if under_data.is_dir() {
+                resolved_embedder = under_data.to_string_lossy().into_owned();
+            }
+        }
+    } else {
+        let sub = match embedder_label.to_ascii_lowercase().as_str() {
+            "contentvec" => Some("contentvec"),
+            "spin" => Some("spin"),
+            "spin-v2" => Some("spin-v2"),
+            "chinese-hubert-base" => Some("chinese_hubert_base"),
+            "japanese-hubert-base" => Some("japanese_hubert_base"),
+            "korean-hubert-base" => Some("korean_hubert_base"),
+            _ => None,
+        };
+        if let Some(sub) = sub {
+            for base in [
+                data.join("models/embedders").join(sub),
+                data.join("rvc/models/embedders").join(sub),
+            ] {
+                if base.join("pytorch_model.bin").is_file() {
+                    resolved_embedder = base.to_string_lossy().into_owned();
+                    break;
+                }
+            }
+        }
+    }
+
+    let norm_raw = string(params, "normalizationMode").to_ascii_lowercase();
+    let norm = match norm_raw.as_str() {
+        "active_rms" | "pre" | "post" | "none" => norm_raw,
+        _ => "active_rms".into(),
+    };
+    let f0_raw = string(params, "f0Method").to_ascii_lowercase();
+    let f0 = match f0_raw.as_str() {
+        "rmvpe" | "rmvpe_high" | "swiftf0" | "hybrid" => f0_raw,
+        "swift" => "swiftf0".into(),
+        _ => "rmvpe".into(),
+    };
+    let sr_raw = string(params, "sampleRate");
+    let sr = if sr_raw.trim().is_empty() || sr_raw.eq_ignore_ascii_case("auto") {
+        "auto".to_owned()
+    } else {
+        sr_raw.trim().to_owned()
+    };
+    let workers = params["cpuCores"].as_u64().unwrap_or(4).clamp(1, 8);
+    let gpu = string(params, "gpu");
+    let gpu = if gpu.is_empty() { "0".to_owned() } else { gpu };
+
+    let mut args = vec![
+        "-m".into(),
+        "hsvc.cli".into(),
+        "prepare".into(),
+        "--dataset-dir".into(),
+        string(params, "datasetPath"),
+        "--exp-dir".into(),
+        exp_dir,
+        "--sample-rate".into(),
+        sr,
+        "--cut-mode".into(),
+        string(params, "cutPreprocess"),
+        "--normalization".into(),
+        norm,
+        "--chunk-len".into(),
+        fixed_one(params["chunkLen"].as_f64().unwrap_or(6.0)),
+        "--overlap-len".into(),
+        fixed_one(params["overlapLen"].as_f64().unwrap_or(0.3)),
+        "--embedder".into(),
+        resolved_embedder,
+        "--embedder-label".into(),
+        chosen_label,
+        "--f0-method".into(),
+        f0,
+        "--gpu".into(),
+        gpu,
+        "--workers".into(),
+        workers.to_string(),
+        "--batch-size".into(),
+        "8".into(),
+        "--overwrite".into(),
+    ];
+    if params["processEffects"] == true {
+        args.push("--highpass".into());
+    }
+    if params["hsvcFilterBadSlices"] != false {
+        args.push("--filter-bad-slices".into());
+    }
+    for candidate in [
+        data.join("models/predictors/rmvpe.pt"),
+        data.join("rvc/models/predictors/rmvpe.pt"),
+    ] {
+        if candidate.is_file() {
+            args.extend([
+                "--rmvpe-path".into(),
+                candidate.to_string_lossy().into_owned(),
+            ]);
+            break;
+        }
+    }
+    for candidate in [
+        data.join("models/predictors/swift.onnx"),
+        data.join("rvc/models/predictors/swift.onnx"),
+    ] {
+        if candidate.is_file() {
+            args.extend([
+                "--swift-path".into(),
+                candidate.to_string_lossy().into_owned(),
+            ]);
+            break;
+        }
+    }
+    args
+}
 pub fn extract(params: &Value, logs: &Path) -> Vec<String> {
     vec![
-        "rvc/train/extract/extract.py".into(),
+        "backend/train/extract/extract.py".into(),
         logs.join(string(params, "modelName"))
             .to_string_lossy()
             .into_owned(),
@@ -95,9 +239,57 @@ pub fn extract(params: &Value, logs: &Path) -> Vec<String> {
         number(params, "includeMutes"),
     ]
 }
-pub fn train(params: &Value, pretrained: &[String; 2]) -> Vec<String> {
+pub fn train(params: &Value, pretrained: &[String; 2], logs: &Path) -> Vec<String> {
+    if is_hsvc(params) {
+        let exp_dir = logs
+            .join(string(params, "modelName"))
+            .to_string_lossy()
+            .into_owned();
+        let sr_raw = string(params, "sampleRate");
+        let sr = if sr_raw.trim().is_empty() || sr_raw.eq_ignore_ascii_case("auto") {
+            "auto".to_owned()
+        } else {
+            sr_raw.trim().to_owned()
+        };
+        let mut args = vec![
+            "-m".into(),
+            "hsvc.cli".into(),
+            "train".into(),
+            "--exp-dir".into(),
+            exp_dir,
+            "--model-name".into(),
+            string(params, "modelName"),
+            "--sample-rate".into(),
+            sr,
+            "--epochs".into(),
+            number(params, "totalEpoch"),
+            "--save-every-epoch".into(),
+            number(params, "saveEveryEpoch"),
+            "--batch-size".into(),
+            number(params, "batchSize"),
+            "--base-package".into(),
+            pretrained[0].clone(),
+            "--base-discriminator".into(),
+            pretrained[1].clone(),
+            "--gpu".into(),
+            string(params, "gpu"),
+        ];
+        if params["saveOnlyLatest"] == true {
+            args.push("--save-only-latest".into());
+        }
+        if params["saveEveryWeights"] == true {
+            args.push("--save-every-weights".into());
+        }
+        if params["cleanup"] == true {
+            args.push("--cleanup".into());
+        }
+        if params["cacheDataInGpu"] == true {
+            args.push("--cache-data-in-gpu".into());
+        }
+        return args;
+    }
     vec![
-        "rvc/train/train.py".into(),
+        "backend/architectures/rvc/train.py".into(),
         string(params, "modelName"),
         number(params, "saveEveryEpoch"),
         number(params, "totalEpoch"),
@@ -116,7 +308,7 @@ pub fn train(params: &Value, pretrained: &[String; 2]) -> Vec<String> {
 }
 pub fn index(params: &Value, logs: &Path) -> Vec<String> {
     vec![
-        "rvc/train/process/extract_index.py".into(),
+        "backend/train/process/extract_index.py".into(),
         logs.join(string(params, "modelName"))
             .to_string_lossy()
             .into_owned(),

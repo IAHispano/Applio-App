@@ -181,6 +181,11 @@ export default function VoiceModelCard({
                   <span>{t("Extracting info…")}</span>
                 </span>
               )}
+              {inspectMeta?.architecture && inspectMeta.architecture !== "None" && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--border)] text-[var(--heading)] uppercase">
+                  {inspectMeta.architecture}
+                </span>
+              )}
               {inspectMeta?.version && inspectMeta.version !== "None" && (
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--input-bg)] border border-[var(--border)] text-[var(--heading)] uppercase">
                   {inspectMeta.version}
@@ -248,8 +253,8 @@ export default function VoiceModelCard({
                     ) : row.numeric ? (
                       Number(value).toLocaleString()
                     ) : row.sampleRate ? (
-                      value.endsWith("k") ? (
-                        `${value}Hz`
+                      value.toLowerCase().endsWith("k") ? (
+                        `${value.slice(0, -1)} kHz`
                       ) : (
                         `${Number(value) / 1000} kHz`
                       )

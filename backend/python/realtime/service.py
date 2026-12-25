@@ -28,7 +28,7 @@ for _entry in (str(_backend_root), str(_code_root)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-from rvc.realtime import client  # noqa: E402
+from backend.realtime import client  # noqa: E402
 
 
 class LocalRealtimeApp:
@@ -145,7 +145,7 @@ def _install_adapters():
         return
     _installed = True
 
-    from rvc.realtime import configuration, core, pipeline
+    from backend.realtime import configuration, core, pipeline
 
     from .phase import cpu_phase_vocoder
 

@@ -29,9 +29,9 @@ if not (backend_root / "core.py").is_file():
 os.environ.setdefault("APPLIO_ROOT", current_script_directory)
 os.environ.setdefault("APPLIO_CODE_ROOT", current_script_directory)
 os.environ["APPLIO_BACKEND_ROOT"] = str(backend_root)
-sys.path.insert(0, str(backend_root))
+sys.path[:0] = [current_script_directory, str(backend_root)]
 os.environ["PYTHONPATH"] = os.pathsep.join(
-    [str(backend_root), current_script_directory, os.environ.get("PYTHONPATH", "")]
+    [current_script_directory, str(backend_root), os.environ.get("PYTHONPATH", "")]
 )
 spec = importlib.util.spec_from_file_location(
     "applio_engine_core", backend_root / "core.py"
@@ -345,7 +345,7 @@ def interactive_mode():
                 )
                 print(
                     run_preprocess_script(
-                        m_name, d_path, sr, 2, "Automatic", False, False, 0.7, 3.0, 0.3
+                        m_name, d_path, sr, 2, "Automatic", False, 3.0, 0.3, "none"
                     )
                 )
             elif sub == "b":
@@ -410,7 +410,7 @@ def interactive_mode():
             elif sub == "b":
                 inp = prompt_with_default("Audio file path", "")
                 if inp and os.path.exists(inp):
-                    from rvc.lib.tools.f0_curve import extract_f0_curve
+                    from backend.lib.tools.f0_curve import extract_f0_curve
 
                     method = prompt_with_default(
                         "Method (rmvpe, fcpe, crepe, swift)", "rmvpe"
@@ -641,7 +641,7 @@ def analyze_alias(**kwargs):
 def f0_curve(**kwargs):
     """Extract the F0 curve of an audio file."""
     try:
-        from rvc.lib.tools.f0_curve import extract_f0_curve
+        from backend.lib.tools.f0_curve import extract_f0_curve
 
         image_path, txt_path = extract_f0_curve(
             kwargs["input_path"],
@@ -702,7 +702,7 @@ def clean_command():
 )
 def downgrade_torch_command(cuda, force):
     """Downgrade PyTorch to 2.7.1 for older NVIDIA GPUs (GTX, P104-100, Pascal/Maxwell/Volta)."""
-    from rvc.lib.tools.gpu_checker import (
+    from backend.lib.tools.gpu_checker import (
         check_torch_compatibility,
         downgrade_torch,
         is_legacy_nvidia_gpu,

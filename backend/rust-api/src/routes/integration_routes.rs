@@ -469,9 +469,14 @@ async fn speech(State(engine): State<Arc<NativeEngine>>, request: Request) -> Re
         Ok(params) => params,
         Err((message, param)) => return failure(StatusCode::BAD_REQUEST, message, Some(param)),
     };
-    let voices = match std::fs::read(engine.runtime.backend.join("rvc/lib/tools/tts_voices.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    let voices = match std::fs::read(
+        engine
+            .runtime
+            .backend
+            .join("backend/lib/tools/tts_voices.json"),
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
     {
         Some(voices) => voices,
         None => {
@@ -709,9 +714,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, value) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/backend/configs/config.py", ""),
             (
-                "backend/applio/rvc/lib/tools/tts.py",
+                "backend/applio/backend/lib/tools/tts.py",
                 r#"
 import argparse, sys, time, wave
 from pathlib import Path
@@ -732,7 +737,7 @@ with wave.open(args.output_tts_path, 'wb') as audio:
 "#,
             ),
             (
-                "backend/applio/rvc/lib/tools/tts_voices.json",
+                "backend/applio/backend/lib/tools/tts_voices.json",
                 r#"[{"ShortName":"en-US-AriaNeural"}]"#,
             ),
         ] {

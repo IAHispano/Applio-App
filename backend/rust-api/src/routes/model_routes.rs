@@ -82,6 +82,14 @@ fn visit_files(
     }
     Ok(())
 }
+fn is_excluded_checkpoint_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    name.starts_with("G_")
+        || name.starts_with("D_")
+        || lower.ends_with("_d.pth")
+        || lower.ends_with("_ref_encoder.pth")
+        || lower.ends_with("_ref_encoder_fp16.pth")
+}
 pub(crate) fn scan(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut all = Vec::new();
     visit_files(root, &["pth", "onnx", "index"], &mut |folder, name| {
@@ -99,7 +107,7 @@ pub(crate) fn scan(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
             if !name.contains("trained") {
                 indexes.push(file);
             }
-        } else if !name.starts_with("G_") && !name.starts_with("D_") {
+        } else if !is_excluded_checkpoint_name(&name) {
             models.push(file);
         }
     }
@@ -691,8 +699,7 @@ fn is_model_checkpoint(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| matches!(extension.to_lowercase().as_str(), "pth" | "onnx"))
-        && !name.starts_with("G_")
-        && !name.starts_with("D_")
+        && !is_excluded_checkpoint_name(&name)
 }
 fn prune_model_directory(directory: &Path) -> Result<()> {
     let entries = match std::fs::read_dir(directory) {
@@ -765,7 +772,7 @@ async fn remove(
     state.cache.invalidate(&removed);
     Ok(Json(json!({"ok":true,"message":format!("Deleted {name}")})))
 }
-const INSPECT_CODE:&str="import sys,json; from rvc.lib.tools.inspect_checkpoint import inspect_checkpoint; print('APPLIO_JSON:'+json.dumps(inspect_checkpoint(sys.argv[1])))";
+const INSPECT_CODE:&str="import sys,json; from backend.lib.tools.inspect_checkpoint import inspect_checkpoint; print('APPLIO_JSON:'+json.dumps(inspect_checkpoint(sys.argv[1])))";
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,7 +794,7 @@ mod tests {
             json!({"logs_dir": logs}).to_string(),
         )
         .unwrap();
-        write(&root.join("backend/applio/rvc/configs/config.py"));
+        write(&root.join("backend/applio/backend/configs/config.py"));
         let runtime = EngineRuntime::open(&crate::ApiConfig {
             code_root: root.into(),
             data_root: root.join("data"),
@@ -922,5 +929,25 @@ mod tests {
         assert_eq!(error.0, StatusCode::BAD_REQUEST);
         assert!(first.exists());
         assert!(second.exists());
+    }
+
+    #[test]
+    fn scan_excludes_hsvc_discriminators_and_ref_encoders() {
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        for file in [
+            "voice/voice.pth",
+            "voice/voice_d.pth",
+            "voice/voice_ref_encoder.pth",
+            "voice/voice_ref_encoder_fp16.pth",
+            "voice/G_100.pth",
+            "voice/D_100.pth",
+            "voice/voice.index",
+        ] {
+            write(&logs.join(file));
+        }
+        let (models, indexes) = scan(&logs).unwrap();
+        assert_eq!(models, vec![logs.join("voice/voice.pth")]);
+        assert_eq!(indexes, vec![logs.join("voice/voice.index")]);
     }
 }

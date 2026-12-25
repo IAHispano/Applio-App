@@ -33,6 +33,7 @@ for (const file of [
   "requirements-uvr.txt",
   "LICENSE",
   "core.py",
+  "backend/__init__.py",
   "backend/revision.json",
 ])
   copy(file);
@@ -41,7 +42,7 @@ copy("backend/applio/core.py");
 copy("backend/applio/requirements-engine.txt");
 copy("backend/applio/LICENSE");
 copy("backend/applio/assets/config_template.json");
-copy("backend/applio/rvc", false, (file) => !file.startsWith("backend/applio/rvc/models/"));
+copy("backend/applio/backend", false, (file) => !file.startsWith("backend/applio/models/"));
 copy("uvr", false, (file) => !/\.(pth|pt|ckpt|onnx)$/.test(file));
 copy("backend/python");
 copy("plugins", true);

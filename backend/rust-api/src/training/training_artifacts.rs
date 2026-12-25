@@ -57,6 +57,13 @@ pub fn trained(
         if before.get(&file) == Some(&stamp) || stamp.size == 0 {
             continue;
         }
+        let lower = file.to_ascii_lowercase();
+        if lower.ends_with("_d.pth")
+            || lower.ends_with("_ref_encoder.pth")
+            || lower.ends_with("_ref_encoder_fp16.pth")
+        {
+            continue;
+        }
         if file == format!("{name}.pth") {
             candidates.push((None, None, file));
         } else if let Some(suffix) = file

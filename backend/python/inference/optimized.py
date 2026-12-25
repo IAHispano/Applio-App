@@ -12,8 +12,8 @@ import torch
 import torch.nn.functional as F
 
 # Initialize AMD's runtime settings before importing inference operators.
-import rvc.lib.zluda  # noqa: F401
-from rvc.infer import pipeline as engine
+import backend.lib.zluda  # noqa: F401
+from backend.infer import pipeline as engine
 
 from backend.python.inference.algorithms import (
     RetrievalIndexCache,
@@ -43,8 +43,8 @@ def materialize_inference_weights(module):
 
 
 class OptimizedPipeline(engine.Pipeline):
-    def __init__(self, tgt_sr, config):
-        super().__init__(tgt_sr, config)
+    def __init__(self, tgt_sr, config, *, is_hsvc=False):
+        super().__init__(tgt_sr, config, is_hsvc=is_hsvc)
         self.autotune = VectorizedAutotune()
         self.index_cache = RetrievalIndexCache(engine.faiss.read_index)
         self.prepared_decoder = None
@@ -69,7 +69,29 @@ class OptimizedPipeline(engine.Pipeline):
         index_rate,
         version,
         protect,
+        vuv_conf_in=None,
+        audio_fullband=None,
+        hsvc_controls=None,
+        hsvc_state=None,
     ):
+        if self.is_hsvc:
+            return super().voice_conversion(
+                model,
+                net_g,
+                sid,
+                audio0,
+                pitch,
+                pitchf,
+                index,
+                big_npy,
+                index_rate,
+                version,
+                protect,
+                vuv_conf_in=vuv_conf_in,
+                audio_fullband=audio_fullband,
+                hsvc_controls=hsvc_controls,
+                hsvc_state=hsvc_state,
+            )
         with torch.no_grad():
             if self.prepared_decoder is None or self.prepared_decoder() is not net_g:
                 materialize_inference_weights(net_g)
@@ -133,7 +155,30 @@ class OptimizedPipeline(engine.Pipeline):
         f0_autotune_strength,
         proposed_pitch,
         proposed_pitch_threshold,
+        audio_fullband=None,
+        hsvc_clarity=True,
     ):
+        if self.is_hsvc:
+            return super().pipeline(
+                model,
+                net_g,
+                sid,
+                audio,
+                pitch,
+                f0_method,
+                file_index,
+                index_rate,
+                pitch_guidance,
+                volume_envelope,
+                version,
+                protect,
+                f0_autotune,
+                f0_autotune_strength,
+                proposed_pitch,
+                proposed_pitch_threshold,
+                audio_fullband=audio_fullband,
+                hsvc_clarity=hsvc_clarity,
+            )
         index, big_npy = self.index_cache.get(file_index, index_rate)
         audio = engine.signal.filtfilt(engine.bh, engine.ah, audio)
         opt_ts = []
@@ -238,6 +283,6 @@ def install():
     """Install before importing the worker or running the engine's CLI."""
     engine.Pipeline = OptimizedPipeline
     # The app CLI can install after another command imported inference.
-    infer = sys.modules.get("rvc.infer.infer")
+    infer = sys.modules.get("backend.infer.infer")
     if infer is not None:
         infer.VC = OptimizedPipeline

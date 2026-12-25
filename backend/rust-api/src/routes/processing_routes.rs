@@ -30,6 +30,7 @@ pub fn router(engine: Arc<NativeEngine>) -> Router {
     Router::new()
         .route("/api/inference", post(inference))
         .route("/api/tts", post(tts))
+        .route("/api/tts/native-options", get(native_tts_options))
         .route("/api/extra/analyze", post(analyze))
         .route("/api/extra/f0", post(f0))
         .route("/api/extra/model-info", post(model_info))
@@ -101,10 +102,26 @@ fn input_audio(engine: &NativeEngine, input: &Input) -> Result<PathBuf> {
     engine.runtime.require_file(&value)
 }
 pub(crate) fn model_paths(engine: &NativeEngine, params: &mut Value) -> Result<()> {
-    params["pthPath"] = json!(engine.runtime.require_file(&string(params, "pthPath"))?);
+    let pth = string(params, "pthPath");
+    let has_ref = !string(params, "hsvcRefAudio").trim().is_empty();
+    let native_hsvc_tts = string(params, "ttsMode") == "hsvc-native"
+        && string(params, "hsttsVoiceSource") != "custom";
+    if !pth.is_empty() {
+        params["pthPath"] = json!(engine.runtime.require_file(&pth)?);
+    } else if !has_ref && !native_hsvc_tts {
+        bail!("Select a voice model.");
+    }
     let index = string(params, "indexPath");
     if !index.is_empty() {
         params["indexPath"] = json!(engine.runtime.require_file(&index)?);
+    }
+    let ref_audio = string(params, "hsvcRefAudio");
+    if !ref_audio.trim().is_empty() {
+        params["hsvcRefAudio"] = json!(engine.runtime.require_file(&ref_audio)?);
+    }
+    let hstts_ref = string(params, "hsttsRefAudio");
+    if !hstts_ref.trim().is_empty() {
+        params["hsttsRefAudio"] = json!(engine.runtime.require_file(&hstts_ref)?);
     }
     Ok(())
 }
@@ -162,7 +179,7 @@ pub(crate) async fn cli(
 }
 pub(crate) fn infer_cli(params: &Value, input: &Path, output: &Path) -> Vec<String> {
     let mut args = vec![
-        "rvc/infer/infer.py".into(),
+        "backend/infer/infer.py".into(),
         "--input-path".into(),
         path_string(input),
         "--output-path".into(),
@@ -249,9 +266,16 @@ pub(crate) async fn inference(
         .extensions()
         .get::<super::integration_routes::ApiCall>()
         .is_some();
-    let mut input =
-        uploads::parse(request, &engine.runtime.uploads, &uploads::audio_rule()).await?;
+    let mut input = uploads::parse(
+        request,
+        &engine.runtime.uploads,
+        &uploads::inference_rules(),
+    )
+    .await?;
     ready(&engine).await?;
+    if let Some(ref_file) = input.file("ref_audio") {
+        input.body["hsvcRefAudio"] = json!(path_string(ref_file));
+    }
     let mut params = infer_params::inference(&input.body)?;
     let audio = input_audio(&engine, &input)?;
     let mut saved = params.clone();
@@ -291,8 +315,11 @@ pub(crate) async fn tts(State(engine): State<Arc<NativeEngine>>, request: Reques
         .extensions()
         .get::<super::integration_routes::ApiCall>()
         .is_some();
-    let mut input = uploads::parse(request, &engine.runtime.uploads, &uploads::text_rule()).await?;
+    let mut input = uploads::parse(request, &engine.runtime.uploads, &uploads::tts_rules()).await?;
     ready(&engine).await?;
+    if let Some(ref_file) = input.file("ref_audio") {
+        input.body["hsttsRefAudio"] = json!(path_string(ref_file));
+    }
     let mut params = infer_params::tts(&input.body)?;
     if let Some(file) = input.file("txt_file") {
         let bytes = tokio::fs::read(file).await.map_err(anyhow::Error::from)?;
@@ -305,6 +332,14 @@ pub(crate) async fn tts(State(engine): State<Arc<NativeEngine>>, request: Reques
     let tts_file = input.file("txt_file").map(Path::to_owned);
     if string(&params, "ttsText").is_empty() && tts_file.is_none() {
         return Err(Error::input("Provide 'ttsText' or upload a 'txt_file'."));
+    }
+    if string(&params, "ttsMode") == "hsvc-native"
+        && string(&params, "hsttsVoiceSource") == "oneshot"
+        && string(&params, "hsttsRefAudio").trim().is_empty()
+    {
+        return Err(Error::input(
+            "Upload a 3–10 s reference audio clip for One-Shot TTS.",
+        ));
     }
     let mut saved = params.clone();
     saved["ttsFile"] = json!(tts_file.as_deref().map(path_string).unwrap_or_default());
@@ -327,13 +362,157 @@ pub(crate) async fn tts(State(engine): State<Arc<NativeEngine>>, request: Reques
     Ok(accepted(job))
 }
 
+async fn native_tts_options(
+    State(engine): State<Arc<NativeEngine>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, Error> {
+    ready(&engine).await?;
+    let decoder = query
+        .get("decoder")
+        .map(String::as_str)
+        .unwrap_or_default()
+        .trim();
+    let decoder_path = if decoder.is_empty() {
+        None
+    } else {
+        Some(path_string(&engine.runtime.require_file(decoder)?))
+    };
+    let token = engine.cancellation_token();
+    let mut stdout = String::new();
+    let options = match engine
+        .worker
+        .request(
+            json!({
+                "command": "native_tts_options",
+                "decoder": decoder_path,
+            }),
+            &token,
+            |_| {},
+        )
+        .await
+    {
+        Ok(response) => response["options"].clone(),
+        Err(_) => {
+            let spec = engine.runtime.python_command([
+                "-c".into(),
+                "import sys,json; from backend.architectures.hsvc.tts import native_tts_options; print('APPLIO_JSON:'+json.dumps(native_tts_options(None, sys.argv[1] or None)))".into(),
+                decoder_path.unwrap_or_default(),
+            ])?;
+            let result = ManagedProcess::run(&spec, &token, |_, line| {
+                stdout.push_str(line);
+                stdout.push('\n');
+            })
+            .await
+            .map_err(Error::internal)?;
+            result.ensure_success().map_err(Error::internal)?;
+            parse_json(&result.stdout).map_err(Error::internal)?
+        }
+    };
+    Ok(Json(options))
+}
+
 async fn run_tts(
     engine: &NativeEngine,
     job: &Job,
     token: &CancellationToken,
-    params: Value,
+    mut params: Value,
     tts_file: Option<&Path>,
 ) -> Result<JobResult> {
+    let tts_mode = string(&params, "ttsMode");
+    if tts_mode == "hsvc-native" {
+        let wav = output(engine, "tts_hsvc_output", "wav");
+        engine.jobs.stage(
+            &job.id,
+            "Waiting for the GPU to become available.",
+            None,
+            None,
+        );
+        let _gpu = engine
+            .scheduler
+            .acquire(&job.id, Resource::Gpu, token)
+            .await?
+            .context("Stopped by user")?;
+        engine.jobs.stage(&job.id, "Generating speech…", None, None);
+        let mut stdout = String::new();
+        let response = engine
+            .worker
+            .request(
+                json!({
+                    "command": "tts",
+                    "id": job.id,
+                    "ttsMode": "hsvc-native",
+                    "ttsText": string(&params, "ttsText"),
+                    "ttsFile": tts_file.map(path_string).unwrap_or_default(),
+                    "ttsVoice": "",
+                    "ttsRate": params["ttsRate"],
+                    "outputTtsPath": path_string(&wav),
+                    "outputRvcPath": "",
+                    "params": params,
+                }),
+                token,
+                |line| log(engine, &job.id, line, &mut stdout),
+            )
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) if error.is::<crate::worker::WorkerTaskError>() => return Err(error),
+            Err(error) => {
+                if token.is_cancelled() {
+                    bail!("Stopped by user");
+                }
+                engine.jobs.log(
+                    &job.id,
+                    &format!("Worker notice: {error}; falling back to standalone CLI runner..."),
+                );
+                let mut args = vec![
+                    path_string(&engine.runtime.backend.join("core.py")),
+                    "tts".into(),
+                    "--tts-mode".into(),
+                    "hsvc-native".into(),
+                    "--hstts-language".into(),
+                    string(&params, "hsttsLanguage"),
+                    "--hstts-voice-source".into(),
+                    string(&params, "hsttsVoiceSource"),
+                    "--hstts-steps".into(),
+                    params["hsttsSteps"].to_string(),
+                    "--tts-rate".into(),
+                    params["ttsRate"].to_string(),
+                    "--pitch".into(),
+                    params["pitch"].to_string(),
+                    "--output-tts-path".into(),
+                    path_string(&wav),
+                ];
+                let speaker = string(&params, "hsttsSpeaker");
+                if !speaker.is_empty() {
+                    args.extend(["--hstts-speaker".into(), speaker]);
+                }
+                let pth = string(&params, "pthPath");
+                if !pth.is_empty() {
+                    args.extend(["--pth-path".into(), pth]);
+                }
+                let ref_audio = string(&params, "hsttsRefAudio");
+                if !ref_audio.is_empty() {
+                    args.extend(["--hstts-ref-audio".into(), ref_audio]);
+                }
+                if let Some(file) = tts_file {
+                    args.extend(["--tts-file".into(), path_string(file)]);
+                } else {
+                    args.push(format!("--tts-text={}", string(&params, "ttsText")));
+                }
+                cli(engine, &job.id, args, token, &mut stdout).await?;
+                Value::Null
+            }
+        };
+        engine.jobs.stage(&job.id, "Checking output…", None, None);
+        let file = final_output(engine, &wav, "wav", &response, &["outputPath"])?;
+        return Ok(JobResult::new(json!({"stdout": tail(&stdout)}), Some(file)));
+    }
+
+    if tts_mode == "edge-rvc" {
+        params["expectedArchitecture"] = json!("RVC");
+    } else if tts_mode == "edge-hsvc" {
+        params["expectedArchitecture"] = json!("HSVC");
+    }
     let intermediate = output(engine, "tts_output", "wav");
     let wav = output(engine, "tts_rvc_output", "wav");
     engine
@@ -361,7 +540,7 @@ async fn run_tts(
             typed_text.path()
         };
         let spec = engine.runtime.python_command([
-            "rvc/lib/tools/tts.py".into(),
+            "backend/lib/tools/tts.py".into(),
             "--tts-file".into(),
             path_string(file),
             "--tts-voice".into(),
@@ -478,7 +657,7 @@ async fn extra_audio(engine: Arc<NativeEngine>, request: Request, f0: bool) -> A
             Err(error) => {
                 if token.is_cancelled() { bail!("Stopped by user"); }
                 engine.jobs.log(&job.id, &format!("Worker notice: {error}; running fallback runner..."));
-                let args = if f0 { vec!["rvc/lib/tools/f0_curve.py".into(), "--input-path".into(), path_string(&audio), "--method".into(), method.as_str().unwrap().into(), "--output-image".into(), path_string(&plot), "--output-txt".into(), path_string(&txt)] } else { vec!["-c".into(), "import sys,json; from rvc.lib.tools.analyzer import analyze_audio; info,plot=analyze_audio(sys.argv[1],sys.argv[2]); print('APPLIO_JSON:'+json.dumps({'info':info,'plot':plot}))".into(), path_string(&audio), path_string(&plot)] };
+                let args = if f0 { vec!["backend/lib/tools/f0_curve.py".into(), "--input-path".into(), path_string(&audio), "--method".into(), method.as_str().unwrap().into(), "--output-image".into(), path_string(&plot), "--output-txt".into(), path_string(&txt)] } else { vec!["-c".into(), "import sys,json; from backend.lib.tools.analyzer import analyze_audio; info,plot=analyze_audio(sys.argv[1],sys.argv[2]); print('APPLIO_JSON:'+json.dumps({'info':info,'plot':plot}))".into(), path_string(&audio), path_string(&plot)] };
                 let stdout = cli(&engine, &job.id, args, &token, &mut stdout).await?;
                 if f0 { Value::Null } else { parse_json(&stdout)? }
             }
@@ -525,7 +704,7 @@ async fn model_info(State(engine): State<Arc<NativeEngine>>, request: Request) -
             Err(error) => {
                 if token.is_cancelled() { bail!("Stopped by user"); }
                 engine.jobs.log(&job.id, &format!("Worker notice: {error}; inspecting through CLI runner..."));
-                let result = cli(&engine, &job.id, vec!["rvc/train/process/model_information.py".into(), path_string(&model)], &token, &mut stdout).await?;
+                let result = cli(&engine, &job.id, vec!["backend/train/process/model_information.py".into(), path_string(&model)], &token, &mut stdout).await?;
                 let mut metadata = serde_json::Map::new();
                 for line in result.lines() { if let Some((key, value)) = line.split_once(':') { metadata.insert(key.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("_"), json!(value.trim())); } }
                 Value::Object(metadata)
@@ -692,7 +871,7 @@ async fn blender(State(engine): State<Arc<NativeEngine>>, request: Request) -> A
             Err(error) => {
                 if token.is_cancelled() { bail!("Stopped by user"); }
                 engine.jobs.log(&job.id, &format!("Worker notice: {error}; running model blender through fallback runner..."));
-                let result = cli(&engine, &job.id, vec!["-c".into(), "import sys,json; from rvc.train.process.model_blender import model_blender; r=model_blender(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4])); msg,f=(r if isinstance(r,tuple) else (str(r),None)); print('APPLIO_JSON:'+json.dumps({'message':msg,'file':f}))".into(), safe, path_string(&model1), path_string(&model2), ratio.to_string()], &token, &mut stdout).await?;
+                let result = cli(&engine, &job.id, vec!["-c".into(), "import sys,json; from backend.train.process.model_blender import model_blender; r=model_blender(sys.argv[1],sys.argv[2],sys.argv[3],float(sys.argv[4])); msg,f=(r if isinstance(r,tuple) else (str(r),None)); print('APPLIO_JSON:'+json.dumps({'message':msg,'file':f}))".into(), safe, path_string(&model1), path_string(&model2), ratio.to_string()], &token, &mut stdout).await?;
                 parse_json(&result)?
             }
         };

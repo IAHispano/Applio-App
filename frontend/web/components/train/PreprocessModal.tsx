@@ -12,6 +12,7 @@ import { SETTING_HELP } from "@/lib/setting-help";
 type StepModal = null | "preprocess" | "extract" | "train" | "index";
 
 interface PreprocessModalProps {
+  architecture: "RVC" | "HSVC";
   activeModal: StepModal;
   setActiveModal: React.Dispatch<React.SetStateAction<StepModal>>;
   modelName: string;
@@ -32,6 +33,12 @@ interface PreprocessModalProps {
   srOptions: string[];
   normalizationMode: string;
   setNormalizationMode: React.Dispatch<React.SetStateAction<string>>;
+  f0Method: string;
+  setF0Method: React.Dispatch<React.SetStateAction<string>>;
+  embedder: string;
+  setEmbedder: React.Dispatch<React.SetStateAction<string>>;
+  hsvcFilterBadSlices: boolean;
+  setHsvcFilterBadSlices: React.Dispatch<React.SetStateAction<boolean>>;
   cut: string;
   setCut: React.Dispatch<React.SetStateAction<string>>;
   chunk: number;
@@ -46,6 +53,7 @@ interface PreprocessModalProps {
 export default function PreprocessModal({ controls }: { controls: PreprocessModalProps }) {
   const { t } = useI18n();
   const {
+    architecture,
     activeModal,
     setActiveModal,
     modelName,
@@ -66,6 +74,12 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
     srOptions,
     normalizationMode,
     setNormalizationMode,
+    f0Method,
+    setF0Method,
+    embedder,
+    setEmbedder,
+    hsvcFilterBadSlices,
+    setHsvcFilterBadSlices,
     cut,
     setCut,
     chunk,
@@ -76,17 +90,23 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
     setProcessEffects,
     runPreprocess,
   } = controls;
+  const isHsvc = architecture === "HSVC";
   return (
     <Modal
       isOpen={activeModal === "preprocess"}
       onClose={() => setActiveModal(null)}
-      title={t("Step 1 — Preprocess Dataset")}
-      description={t("Slice, clean, and normalize audio before feature extraction.")}
+      title={t(isHsvc ? "Step 1 — Prepare Dataset (HSVC)" : "Step 1 — Preprocess Dataset")}
+      description={t(
+        isHsvc
+          ? "Single-pass pause-aware slicing, active-RMS calibration, QA, and feature extraction."
+          : "Slice, clean, and normalize audio before feature extraction.",
+      )}
       size="lg"
       icon={<Sliders size={18} className="text-white" />}
     >
       <div className="modal-context">
         <Badge variant="neutral">{modelName || "…"}</Badge>
+        <Badge variant="outline">{architecture}</Badge>
         <Badge variant={isCpu ? "warning" : "success"} dot>
           {isCpu ? t("CPU") : `${t("GPU")} ${gpuCount}`}
         </Badge>
@@ -116,7 +136,7 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
             >
               {srOptions.map((s) => (
                 <option key={s} value={s}>
-                  {s} Hz
+                  {s === "auto" ? t("Auto") : `${s} Hz`}
                 </option>
               ))}
             </CustomSelect>
@@ -130,13 +150,49 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
               className="w-full mt-1"
               description={t(SETTING_HELP.normalize)}
             >
-              {["none", "pre", "post"].map((s) => (
+              {(isHsvc ? ["active_rms", "none", "post"] : ["none", "pre", "post"]).map((s) => (
                 <option key={s} value={s}>
-                  {s === "none" ? t("None") : t(s)}
+                  {s === "none" ? t("None") : s === "active_rms" ? "active_rms" : t(s)}
                 </option>
               ))}
             </CustomSelect>
           </div>
+          {isHsvc && (
+            <>
+              <div>
+                <label htmlFor="modal-prep-hsvc-f0">{t("Pitch extraction algorithm")}</label>
+                <CustomSelect
+                  id="modal-prep-hsvc-f0"
+                  value={f0Method}
+                  onChange={(e) => setF0Method(e.target.value)}
+                  className="w-full mt-1"
+                  description={t(SETTING_HELP.pitchMethod)}
+                >
+                  {["rmvpe", "rmvpe_high", "swiftf0", "hybrid"].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </CustomSelect>
+              </div>
+              <div>
+                <label htmlFor="modal-prep-hsvc-embedder">{t("Embedder Model")}</label>
+                <CustomSelect
+                  id="modal-prep-hsvc-embedder"
+                  value={embedder}
+                  onChange={(e) => setEmbedder(e.target.value)}
+                  className="w-full mt-1"
+                  description={t(SETTING_HELP.embedder)}
+                >
+                  {["spin-v2", "contentvec"].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </CustomSelect>
+              </div>
+            </>
+          )}
         </div>
       </section>
       <section className="modal-section" aria-label={t("Slicing")}>
@@ -164,7 +220,7 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
               label={t("Chunk length")}
               value={chunk}
               min={0.5}
-              max={5}
+              max={isHsvc ? 12 : 5}
               step={0.1}
               unit="s"
               onChange={setChunk}
@@ -196,6 +252,15 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
             onChange={setProcessEffects}
             description={t(SETTING_HELP.noiseFilter)}
           />
+          {isHsvc && (
+            <ToggleField
+              id="modal-prep-filter-bad"
+              label={t("Filter corrupted / heavily clipped slices")}
+              checked={hsvcFilterBadSlices}
+              onChange={setHsvcFilterBadSlices}
+              description={t(SETTING_HELP.hsvcFilterBadSlices)}
+            />
+          )}
         </div>
       </section>
       <div className="modal-footer">

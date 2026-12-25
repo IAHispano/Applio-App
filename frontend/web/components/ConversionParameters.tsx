@@ -32,6 +32,8 @@ export interface ConversionParameterValues {
   formantTimbre: number;
   cleanupMode: "off" | "light" | "speech";
   cleanupStrength: number;
+  hsvcAutoGain: boolean;
+  hsvcClarity: boolean;
 }
 
 export type ConversionParameterSetters = {
@@ -227,7 +229,7 @@ export default function ConversionParameters({
             type="text"
             value={embedderModelCustom}
             onChange={(e) => setEmbedderModelCustom(e.target.value)}
-            placeholder="rvc/models/embedders/embedders_custom/my-embedder"
+            placeholder="models/embedders/embedders_custom/my-embedder"
             className="w-full mt-1"
             aria-describedby={`${`${idPrefix}-embedder-custom-input`}-help`}
           />
@@ -417,6 +419,22 @@ export default function ConversionParameters({
               )}
             </p>
           )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+            <ToggleField
+              id={`${idPrefix}-hsvc-auto-gain`}
+              label={t("HSVC Auto-Gain (−16 LUFS)")}
+              checked={values.hsvcAutoGain}
+              onChange={setters.hsvcAutoGain}
+              description={t(SETTING_HELP.hsvcAutoGain)}
+            />
+            <ToggleField
+              id={`${idPrefix}-hsvc-clarity`}
+              label={t("HSVC Consonant Clarity")}
+              checked={values.hsvcClarity}
+              onChange={setters.hsvcClarity}
+              description={t(SETTING_HELP.hsvcClarity)}
+            />
+          </div>
         </Disclosure>
       </div>
     </>

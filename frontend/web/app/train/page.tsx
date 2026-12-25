@@ -29,6 +29,11 @@ export default function TrainPage() {
   const [activeModal, setActiveModal] = useState<StepModal>(null);
 
   const [modelName, setModelName] = useWorkspaceState("page:train:modelName", "my-project");
+  const [architecture, setArchitecture] = useWorkspaceState<"RVC" | "HSVC">("page:train:architecture", "RVC");
+  const [hsvcFilterBadSlices, setHsvcFilterBadSlices] = useWorkspaceState(
+    "page:train:hsvcFilterBadSlices",
+    true,
+  );
   const [datasets, setDatasets] = useWorkspaceState<string[]>("page:train:datasets", []);
   const [pretG, setPretG] = useWorkspaceState<string[]>("page:train:pretG", []);
   const [pretD, setPretD] = useWorkspaceState<string[]>("page:train:pretD", []);
@@ -65,7 +70,35 @@ export default function TrainPage() {
   const [gPath, setGPath] = useWorkspaceState("page:train:gPath", "");
   const [dPath, setDPath] = useWorkspaceState("page:train:dPath", "");
 
-  const srOptions = vocoder === "RefineGAN" ? ["24000", "32000"] : ["32000", "40000", "48000"];
+  const isHsvc = architecture === "HSVC";
+  const srOptions = isHsvc
+    ? ["auto", "32000", "40000", "44100", "48000"]
+    : vocoder === "RefineGAN"
+      ? ["24000", "32000"]
+      : ["32000", "40000", "48000"];
+
+  function pickArchitecture(arch: "RVC" | "HSVC") {
+    setArchitecture(arch);
+    if (arch === "HSVC") {
+      setVocoder("HSVC");
+      setSampleRate("auto");
+      setEmbedder("spin-v2");
+      setNormalizationMode("active_rms");
+      setChunk(6.0);
+      if (!["rmvpe", "rmvpe_high", "swiftf0", "hybrid"].includes(f0Method)) {
+        setF0Method("rmvpe");
+      }
+    } else {
+      setVocoder("HiFi-GAN");
+      setSampleRate("40000");
+      setEmbedder("contentvec");
+      setNormalizationMode("none");
+      setChunk(3.0);
+      if (!["rmvpe", "fcpe", "swift", "crepe"].includes(f0Method)) {
+        setF0Method("rmvpe");
+      }
+    }
+  }
 
   function pickVocoder(v: string) {
     setVocoder(v);
@@ -269,6 +302,7 @@ export default function TrainPage() {
       const { jobId: id } = await submitJob("/api/train/pipeline", {
         modelName: modelName.trim(),
         datasetPath: cleanDataset,
+        architecture,
         sampleRate,
         ...(cpuCores ? { cpuCores: Number(cpuCores) } : {}),
         cutPreprocess: cut,
@@ -280,7 +314,8 @@ export default function TrainPage() {
         embedderModel: embedder,
         ...(embedder === "custom" && embedderCustom ? { embedderModelCustom: embedderCustom } : {}),
         includeMutes,
-        vocoder,
+        hsvcFilterBadSlices,
+        vocoder: isHsvc ? "HSVC" : vocoder,
         totalEpoch,
         batchSize,
         saveEveryEpoch: saveEvery,
@@ -311,7 +346,13 @@ export default function TrainPage() {
       {
         modelName,
         datasetPath: cleanDatasetPath(),
+        architecture,
         sampleRate,
+        gpu: gpuCount,
+        f0Method,
+        embedderModel: embedder,
+        ...(embedder === "custom" && embedderCustom ? { embedderModelCustom: embedderCustom } : {}),
+        hsvcFilterBadSlices,
         ...(cpuCores ? { cpuCores: Number(cpuCores) } : {}),
         cutPreprocess: cut,
         chunkLen: chunk,
@@ -349,7 +390,8 @@ export default function TrainPage() {
       "/api/train/train",
       {
         modelName,
-        vocoder,
+        architecture,
+        vocoder: isHsvc ? "HSVC" : vocoder,
         totalEpoch,
         batchSize,
         saveEveryEpoch: saveEvery,
@@ -390,12 +432,18 @@ export default function TrainPage() {
 
   const isCpu = gpuCount === "-";
 
-  const pipelinePhases = [
-    { n: 1, label: t("Preprocess"), stage: "Preprocessing dataset…" },
-    { n: 2, label: t("Extract"), stage: "Extracting features…" },
-    { n: 3, label: t("Train"), stage: "Training model…" },
-    { n: 4, label: t("Index"), stage: "Generating index…" },
-  ];
+  const pipelinePhases = isHsvc
+    ? [
+        { n: 1, label: t("Prepare"), stage: "Preprocessing dataset…" },
+        { n: 2, label: t("Train"), stage: "Training model…" },
+        { n: 3, label: t("Index"), stage: "Generating index…" },
+      ]
+    : [
+        { n: 1, label: t("Preprocess"), stage: "Preprocessing dataset…" },
+        { n: 2, label: t("Extract"), stage: "Extracting features…" },
+        { n: 3, label: t("Train"), stage: "Training model…" },
+        { n: 4, label: t("Index"), stage: "Generating index…" },
+      ];
   const currentPhase =
     automaticJob?.stage === "Checking output…"
       ? pipelinePhases.length
@@ -417,36 +465,60 @@ export default function TrainPage() {
     title: string;
     desc: string;
     action: string;
-  }> = [
-    {
-      key: "preprocess",
-      icon: Sliders,
-      title: t("Preprocess Dataset"),
-      desc: t("Slice, clean, and normalize raw audio for ingestion."),
-      action: t("Run Preprocess"),
-    },
-    {
-      key: "extract",
-      icon: Activity,
-      title: t("Extract Features"),
-      desc: t("Pitch contours and speech representations."),
-      action: t("Run Extraction"),
-    },
-    {
-      key: "train",
-      icon: Flame,
-      title: t("Model Training"),
-      desc: t("Generator and discriminator weights."),
-      action: t("Start Training"),
-    },
-    {
-      key: "index",
-      icon: Database,
-      title: t("Feature Index"),
-      desc: t("FAISS/KMeans index for inference retrieval."),
-      action: t("Generate Index"),
-    },
-  ];
+  }> = isHsvc
+    ? [
+        {
+          key: "preprocess",
+          icon: Sliders,
+          title: t("Prepare Dataset (HSVC)"),
+          desc: t("Single-pass slicing, calibration, acoustic QA, and feature extraction."),
+          action: t("Run Prepare"),
+        },
+        {
+          key: "train",
+          icon: Flame,
+          title: t("Model Training"),
+          desc: t("Generator and discriminator weights."),
+          action: t("Start Training"),
+        },
+        {
+          key: "index",
+          icon: Database,
+          title: t("Feature Index"),
+          desc: t("FAISS/KMeans index for inference retrieval."),
+          action: t("Generate Index"),
+        },
+      ]
+    : [
+        {
+          key: "preprocess",
+          icon: Sliders,
+          title: t("Preprocess Dataset"),
+          desc: t("Slice, clean, and normalize raw audio for ingestion."),
+          action: t("Run Preprocess"),
+        },
+        {
+          key: "extract",
+          icon: Activity,
+          title: t("Extract Features"),
+          desc: t("Pitch contours and speech representations."),
+          action: t("Run Extraction"),
+        },
+        {
+          key: "train",
+          icon: Flame,
+          title: t("Model Training"),
+          desc: t("Generator and discriminator weights."),
+          action: t("Start Training"),
+        },
+        {
+          key: "index",
+          icon: Database,
+          title: t("Feature Index"),
+          desc: t("FAISS/KMeans index for inference retrieval."),
+          action: t("Generate Index"),
+        },
+      ];
 
   return (
     <div className="w-full max-w-[1920px] mx-auto page-stack">
@@ -477,6 +549,8 @@ export default function TrainPage() {
       {/* Shared top section: Model & Compute Hardware */}
       <TrainingProjectSetup
         controls={{
+          architecture,
+          pickArchitecture,
           isCpu,
           gpuCount,
           activeTraining,
@@ -515,6 +589,7 @@ export default function TrainPage() {
         <div id="panel-auto" role="tabpanel" aria-labelledby="tab-auto" className="space-y-4">
           <AutomaticTrainingPanel
             controls={{
+              architecture,
               activeTraining,
               automaticJob,
               pipelinePhases,
@@ -532,6 +607,10 @@ export default function TrainPage() {
               setBatchSize,
               f0Method,
               setF0Method,
+              embedder,
+              setEmbedder,
+              hsvcFilterBadSlices,
+              setHsvcFilterBadSlices,
               vocoder,
               pickVocoder,
               setIndexAlgo,
@@ -604,6 +683,7 @@ export default function TrainPage() {
       {/* Step 1 modal: Preprocess */}
       <PreprocessModal
         controls={{
+          architecture,
           activeModal,
           setActiveModal,
           modelName,
@@ -624,6 +704,12 @@ export default function TrainPage() {
           srOptions,
           normalizationMode,
           setNormalizationMode,
+          f0Method,
+          setF0Method,
+          embedder,
+          setEmbedder,
+          hsvcFilterBadSlices,
+          setHsvcFilterBadSlices,
           cut,
           setCut,
           chunk,
@@ -666,6 +752,7 @@ export default function TrainPage() {
       {/* Step 3 modal: Train */}
       <TrainingModal
         controls={{
+          architecture,
           activeModal,
           setActiveModal,
           modelName,

@@ -163,7 +163,7 @@ async fn model(State(engine): State<Arc<NativeEngine>>, request: Request) -> Acc
     Ok(accepted(job))
 }
 fn custom(engine: &NativeEngine) -> std::path::PathBuf {
-    engine.runtime.data.join("rvc/models/pretraineds/custom")
+    engine.runtime.data.join("models/pretraineds/custom")
 }
 async fn catalog(engine: &NativeEngine) -> Result<Value> {
     let cache = custom(engine).join("pretrains.json");

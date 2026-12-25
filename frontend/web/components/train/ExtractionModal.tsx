@@ -74,7 +74,7 @@ export default function ExtractionModal({ controls }: { controls: ExtractionModa
         <Badge variant={isCpu ? "warning" : "success"} dot>
           {isCpu ? t("CPU") : `${t("GPU")} ${gpuCount}`}
         </Badge>
-        <Badge variant="outline">{sampleRate} Hz</Badge>
+        <Badge variant="outline">{sampleRate === "auto" ? t("Auto") : `${sampleRate} Hz`}</Badge>
       </div>
       <section className="modal-section" aria-label={t("Analysis models")}>
         <h3 className="modal-section-title">{t("Analysis models")}</h3>
@@ -119,7 +119,7 @@ export default function ExtractionModal({ controls }: { controls: ExtractionModa
                 type="text"
                 value={embedderCustom}
                 onChange={(e) => setEmbedderCustom(e.target.value)}
-                placeholder="rvc/models/embedders/embedders_custom/my-embedder"
+                placeholder="models/embedders/embedders_custom/my-embedder"
                 aria-describedby={`${"modal-ext-custom-embedder"}-help`}
               />
               <SettingHelp text={t(SETTING_HELP.customEmbedder)} controlId={"modal-ext-custom-embedder"} />
@@ -157,7 +157,7 @@ export default function ExtractionModal({ controls }: { controls: ExtractionModa
             >
               {srOptions.map((s) => (
                 <option key={s} value={s}>
-                  {s} Hz
+                  {s === "auto" ? t("Auto") : `${s} Hz`}
                 </option>
               ))}
             </CustomSelect>

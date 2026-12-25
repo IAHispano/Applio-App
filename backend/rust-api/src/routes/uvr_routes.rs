@@ -756,8 +756,8 @@ mod tests {
         std::fs::write(model_dir.join("UVR-BVE-4B_SN-44100-1.pth"), b"weights").unwrap();
 
         let backend = root.path().join("backend");
-        std::fs::create_dir_all(backend.join("rvc/configs")).unwrap();
-        std::fs::write(backend.join("rvc/configs/config.py"), "").unwrap();
+        std::fs::create_dir_all(backend.join("backend/configs")).unwrap();
+        std::fs::write(backend.join("backend/configs/config.py"), "").unwrap();
         let config = crate::ApiConfig {
             code_root: code,
             data_root: data,
@@ -906,7 +906,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, source) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/backend/configs/config.py", ""),
             ("uvr/install.py", "print('ready')"),
             (
                 "uvr/separate.py",

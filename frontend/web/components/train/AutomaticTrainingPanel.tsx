@@ -3,13 +3,14 @@
 import { Check, Sliders, StopCircle, Zap } from "lucide-react";
 import type React from "react";
 import { JobProgress, JobStage } from "@/components/JobStatus";
-import { Alert, Badge, Button, Card, CardHeader, Disclosure } from "@/components/ui";
+import { Alert, Badge, Button, Card, CardHeader, Disclosure, ToggleField } from "@/components/ui";
 import CustomSelect from "@/components/ui/CustomSelect";
 import SliderField from "@/components/ui/SliderField";
 import { useI18n } from "@/lib/i18n";
 import { SETTING_HELP } from "@/lib/setting-help";
 
 interface AutomaticTrainingPanelProps {
+  architecture: "RVC" | "HSVC";
   activeTraining: boolean;
   automaticJob: import("@/lib/api").Job | null;
   pipelinePhases: { n: number; label: string; stage: string }[];
@@ -27,6 +28,10 @@ interface AutomaticTrainingPanelProps {
   setBatchSize: React.Dispatch<React.SetStateAction<number>>;
   f0Method: string;
   setF0Method: React.Dispatch<React.SetStateAction<string>>;
+  embedder: string;
+  setEmbedder: React.Dispatch<React.SetStateAction<string>>;
+  hsvcFilterBadSlices: boolean;
+  setHsvcFilterBadSlices: React.Dispatch<React.SetStateAction<boolean>>;
   vocoder: string;
   pickVocoder: (v: string) => void;
   setIndexAlgo: React.Dispatch<React.SetStateAction<string>>;
@@ -38,6 +43,7 @@ interface AutomaticTrainingPanelProps {
 export default function AutomaticTrainingPanel({ controls }: { controls: AutomaticTrainingPanelProps }) {
   const { t } = useI18n();
   const {
+    architecture,
     activeTraining,
     automaticJob,
     pipelinePhases,
@@ -55,6 +61,10 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
     setBatchSize,
     f0Method,
     setF0Method,
+    embedder,
+    setEmbedder,
+    hsvcFilterBadSlices,
+    setHsvcFilterBadSlices,
     vocoder,
     pickVocoder,
     setIndexAlgo,
@@ -62,13 +72,16 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
     automaticDisabledReason,
     stop,
   } = controls;
+  const isHsvc = architecture === "HSVC";
   return (
     <Card>
       <CardHeader
         step={2}
         icon={<Zap size={18} className="text-white" />}
         title={t("Automatic Training")}
-        description={t("Preprocess, extract, train, and index.")}
+        description={t(
+          isHsvc ? "Single-pass prepare, train, and index (HSVC)." : "Preprocess, extract, train, and index.",
+        )}
         action={
           <Badge
             variant={activeTraining ? "info" : automaticJob?.status === "done" ? "success" : "neutral"}
@@ -84,11 +97,13 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
       />
 
       <ol
-        className="grid grid-cols-2 xl:grid-cols-4 gap-3 list-none p-0 m-0"
+        className={`grid grid-cols-2 ${isHsvc ? "xl:grid-cols-3" : "xl:grid-cols-4"} gap-3 list-none p-0 m-0`}
         aria-label={t("Automatic Training")}
       >
         {pipelinePhases.map((phase, index) => {
-          const skipIndex = index === 3 && (automaticJob?.params?.indexAlgorithm ?? indexAlgo) === "Skip";
+          const skipIndex =
+            index === pipelinePhases.length - 1 &&
+            (automaticJob?.params?.indexAlgorithm ?? indexAlgo) === "Skip";
           const done = !skipIndex && (automaticJob?.status === "done" || currentPhase > index);
           const running = !skipIndex && automaticJob?.status === "running" && currentPhase === index;
           const failed = !skipIndex && automaticJob?.status === "error" && currentPhase === index;
@@ -155,7 +170,7 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
             >
               {srOptions.map((s) => (
                 <option key={s} value={s}>
-                  {s} Hz
+                  {s === "auto" ? t("Auto") : `${s} Hz`}
                 </option>
               ))}
             </CustomSelect>
@@ -200,29 +215,51 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
                 className="w-full mt-1"
                 description={t(SETTING_HELP.pitchMethod)}
               >
-                {["rmvpe", "fcpe", "swift", "crepe"].map((s) => (
+                {(isHsvc
+                  ? ["rmvpe", "rmvpe_high", "swiftf0", "hybrid"]
+                  : ["rmvpe", "fcpe", "swift", "crepe"]
+                ).map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
                 ))}
               </CustomSelect>
             </div>
-            <div>
-              <label htmlFor="auto-vocoder">{t("Vocoder Architecture")}</label>
-              <CustomSelect
-                id="auto-vocoder"
-                value={vocoder}
-                onChange={(e) => pickVocoder(e.target.value)}
-                className="w-full mt-1"
-                description={t(SETTING_HELP.vocoder)}
-              >
-                {["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"].map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </CustomSelect>
-            </div>
+            {isHsvc ? (
+              <div>
+                <label htmlFor="auto-embedder">{t("Embedder Model")}</label>
+                <CustomSelect
+                  id="auto-embedder"
+                  value={embedder}
+                  onChange={(e) => setEmbedder(e.target.value)}
+                  className="w-full mt-1"
+                  description={t(SETTING_HELP.embedder)}
+                >
+                  {["spin-v2", "contentvec"].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </CustomSelect>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="auto-vocoder">{t("Vocoder Architecture")}</label>
+                <CustomSelect
+                  id="auto-vocoder"
+                  value={vocoder}
+                  onChange={(e) => pickVocoder(e.target.value)}
+                  className="w-full mt-1"
+                  description={t(SETTING_HELP.vocoder)}
+                >
+                  {["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </CustomSelect>
+              </div>
+            )}
             <div>
               <label htmlFor="auto-index-algo">{t("Index Algorithm")}</label>
               <CustomSelect
@@ -240,6 +277,17 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
               </CustomSelect>
             </div>
           </div>
+          {isHsvc && (
+            <div className="pt-3">
+              <ToggleField
+                id="auto-hsvc-filter-bad"
+                label={t("Filter corrupted / heavily clipped slices")}
+                checked={hsvcFilterBadSlices}
+                onChange={setHsvcFilterBadSlices}
+                description={t(SETTING_HELP.hsvcFilterBadSlices)}
+              />
+            </div>
+          )}
         </Disclosure>
       </fieldset>
 

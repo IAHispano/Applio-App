@@ -9,8 +9,8 @@ import sys
 def main():
     root = Path(__file__).resolve().parents[3]
     backend = Path(os.environ.get("APPLIO_BACKEND_ROOT") or root / "backend/applio")
-    sys.path.insert(0, str(backend))
-    runpy.run_module("rvc.lib.tools.model_download", run_name="__main__", alter_sys=True)
+    sys.path[:0] = [str(root), str(backend)]
+    runpy.run_module("backend.lib.tools.model_download", run_name="__main__", alter_sys=True)
 
 
 if __name__ == "__main__":

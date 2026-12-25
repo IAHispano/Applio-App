@@ -17,14 +17,14 @@ class LazyVoiceConverter:
             from backend.python.inference.optimized import install
 
             install()
-            from rvc.infer.infer import VoiceConverter
+            from backend.infer.infer import VoiceConverter
 
             self._converter = VoiceConverter()
         return getattr(self._converter, name)
 
 
 def run(backend):
-    script = Path(backend) / "rvc/infer/worker.py"
+    script = Path(backend) / "backend/infer/worker.py"
     tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
     worker = next(
         node
@@ -34,7 +34,7 @@ def run(backend):
     imports = [
         node
         for node in worker.body
-        if isinstance(node, ast.ImportFrom) and node.module == "rvc.infer.infer"
+        if isinstance(node, ast.ImportFrom) and node.module == "backend.infer.infer"
     ]
     if len(imports) != 1 or [
         (alias.name, alias.asname) for alias in imports[0].names

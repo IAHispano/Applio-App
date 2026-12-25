@@ -219,6 +219,7 @@ pub fn import_legacy(legacy: &Path, config: &Path, data: &Path) -> Result<()> {
     for entry in [
         "logs",
         "assets",
+        "models",
         "rvc/models",
         "plugins/installed",
         "tabs/plugins/installed",
@@ -293,6 +294,7 @@ pub fn prepare(
                 None,
             )?;
         }
+        std::fs::create_dir_all(data.join("models"))?;
         std::fs::create_dir_all(data.join("rvc/models"))?;
     }
     let mut env = Environment::new();

@@ -187,7 +187,7 @@ mod tests {
         };
         for (path, content) in [
             ("assets/config_template.json", "{}"),
-            ("backend/applio/rvc/configs/config.py", ""),
+            ("backend/applio/backend/configs/config.py", ""),
             ("frontend/web/out/index.html", "<html></html>"),
         ] {
             let path = config.code_root.join(path);

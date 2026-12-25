@@ -53,7 +53,7 @@ pub(crate) async fn voices(State(state): State<Arc<ApiState>>) -> ApiResult {
         state
             .config
             .code_root
-            .join("backend/applio/rvc/lib/tools/tts_voices.json"),
+            .join("backend/applio/backend/lib/tools/tts_voices.json"),
     )
     .await?;
     let voices: Vec<Value> = raw

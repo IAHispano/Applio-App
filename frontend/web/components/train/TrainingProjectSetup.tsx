@@ -4,13 +4,15 @@ import type React from "react";
 import DatasetReview from "@/components/train/DatasetReview";
 import DatasetSource from "@/components/train/DatasetSource";
 import GpuSelect, { type GpuDevice } from "@/components/train/GpuSelect";
-import { Alert, Badge, Card, CardHeader } from "@/components/ui";
+import { Alert, Badge, Card, CardHeader, SegmentedControl } from "@/components/ui";
 import SettingHelp from "@/components/ui/SettingHelp";
 import SliderField from "@/components/ui/SliderField";
 import { useI18n } from "@/lib/i18n";
 import { SETTING_HELP } from "@/lib/setting-help";
 
 interface TrainingProjectSetupProps {
+  architecture: "RVC" | "HSVC";
+  pickArchitecture: (arch: "RVC" | "HSVC") => void;
   isCpu: boolean;
   gpuCount: string;
   activeTraining: boolean;
@@ -40,6 +42,8 @@ interface TrainingProjectSetupProps {
 export default function TrainingProjectSetup({ controls }: { controls: TrainingProjectSetupProps }) {
   const { t } = useI18n();
   const {
+    architecture,
+    pickArchitecture,
     isCpu,
     gpuCount,
     activeTraining,
@@ -92,6 +96,21 @@ export default function TrainingProjectSetup({ controls }: { controls: TrainingP
               aria-describedby={`${"train-model-name"}-help`}
             />
             <SettingHelp text={t(SETTING_HELP.modelName)} controlId={"train-model-name"} />
+          </div>
+          <div>
+            <span className="block text-xs font-medium text-neutral-300 mb-1.5">{t("Architecture")}</span>
+            <SegmentedControl
+              value={architecture}
+              onChange={(next) => {
+                if (!activeTraining) pickArchitecture(next);
+              }}
+              ariaLabel={t("Architecture")}
+              options={[
+                { value: "RVC", label: "RVC" },
+                { value: "HSVC", label: "HSVC" },
+              ]}
+            />
+            <SettingHelp text={t(SETTING_HELP.architecture)} controlId={"train-architecture"} />
           </div>
           <div>
             <label htmlFor="train-gpu">{t("GPU")}</label>

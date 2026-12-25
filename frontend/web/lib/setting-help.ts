@@ -113,6 +113,17 @@ export const SETTING_HELP = {
   rmvpe: "Neural pitch detection for speech and singing; suitable as a starting point for voice conversion.",
   fcpe: "A lightweight neural pitch detector; compare its pitch stability and processing time with RMVPE.",
   swift: "An alternative pitch detector. Compare its results when another method misses notes.",
+  architecture:
+    "Choose RVC (classic v2, default) or HSVC (48 kHz harmonic-spectral voice conversion with single-pass dataset preparation and one-shot support).",
+  hsvcAutoGain: "Raise quiet HSVC conversions toward −16 LUFS (up to 6 dB) while preserving peak headroom.",
+  hsvcClarity: "Preserve consonant transients and fast articulation detail in offline HSVC renders.",
+  hsvcRefAudio:
+    "Upload a 3–10 s target voice clip for HSVC V5 One-Shot conversion without training a new model.",
+  ttsMode:
+    "Choose Edge TTS + RVC (default), Edge TTS + HSVC, or Native HSVC (offline 48 kHz flow-matching TTS with built-in, custom, or one-shot voices).",
+  hsttsSteps: "OT-CFM sampling steps for Native HSVC TTS (12–16 recommended).",
+  hsvcFilterBadSlices:
+    "Quarantine heavily clipped or pure-noise audio slices during HSVC single-pass dataset preparation.",
 } as const;
 
 export const PITCH_METHOD_HELP: Record<string, string> = {

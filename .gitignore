@@ -26,6 +26,7 @@ assets/uvr-models
 assets/config.json
 
 logs
+models
 rvc/models
 env
 venv

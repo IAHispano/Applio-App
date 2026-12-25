@@ -13,6 +13,7 @@ import { SETTING_HELP } from "@/lib/setting-help";
 type StepModal = null | "preprocess" | "extract" | "train" | "index";
 
 interface TrainingModalProps {
+  architecture: "RVC" | "HSVC";
   activeModal: StepModal;
   setActiveModal: React.Dispatch<React.SetStateAction<StepModal>>;
   modelName: string;
@@ -60,6 +61,7 @@ interface TrainingModalProps {
 export default function TrainingModal({ controls }: { controls: TrainingModalProps }) {
   const { t } = useI18n();
   const {
+    architecture,
     activeModal,
     setActiveModal,
     modelName,
@@ -117,27 +119,29 @@ export default function TrainingModal({ controls }: { controls: TrainingModalPro
         <Badge variant={isCpu ? "warning" : "success"} dot>
           {isCpu ? t("CPU") : `${t("GPU")} ${gpuCount}`}
         </Badge>
-        <Badge variant="outline">{vocoder}</Badge>
+        <Badge variant="outline">{architecture === "HSVC" ? "HSVC" : vocoder}</Badge>
       </div>
       <section className="modal-section" aria-label={t("Architecture")}>
         <h3 className="modal-section-title">{t("Architecture")}</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
-          <div>
-            <label htmlFor="modal-train-vocoder">{t("Vocoder")}</label>
-            <CustomSelect
-              id="modal-train-vocoder"
-              value={vocoder}
-              onChange={(e) => pickVocoder(e.target.value)}
-              className="w-full mt-1"
-              description={t(SETTING_HELP.vocoder)}
-            >
-              {["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </CustomSelect>
-          </div>
+          {architecture !== "HSVC" && (
+            <div>
+              <label htmlFor="modal-train-vocoder">{t("Vocoder")}</label>
+              <CustomSelect
+                id="modal-train-vocoder"
+                value={vocoder}
+                onChange={(e) => pickVocoder(e.target.value)}
+                className="w-full mt-1"
+                description={t(SETTING_HELP.vocoder)}
+              >
+                {["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"].map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </CustomSelect>
+            </div>
+          )}
           <div>
             <label htmlFor="modal-train-index-algo">{t("Index Algorithm")}</label>
             <CustomSelect
@@ -231,13 +235,15 @@ export default function TrainingModal({ controls }: { controls: TrainingModalPro
             onChange={setCacheGpu}
             description={t(SETTING_HELP.cacheGPU)}
           />
-          <ToggleField
-            id="modal-train-checkpointing"
-            label={t("Checkpointing")}
-            checked={checkpointing}
-            onChange={setCheckpointing}
-            description={t(SETTING_HELP.checkpointing)}
-          />
+          {architecture !== "HSVC" && (
+            <ToggleField
+              id="modal-train-checkpointing"
+              label={t("Checkpointing")}
+              checked={checkpointing}
+              onChange={setCheckpointing}
+              description={t(SETTING_HELP.checkpointing)}
+            />
+          )}
           <ToggleField
             id="modal-train-custom-pre"
             label={t("Custom Pretrained")}
