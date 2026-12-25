@@ -73,6 +73,7 @@ class OptimizedPipeline(engine.Pipeline):
         audio_fullband=None,
         hsvc_controls=None,
         hsvc_state=None,
+        embedded_index=None,
     ):
         if self.is_hsvc:
             return super().voice_conversion(
@@ -91,6 +92,7 @@ class OptimizedPipeline(engine.Pipeline):
                 audio_fullband=audio_fullband,
                 hsvc_controls=hsvc_controls,
                 hsvc_state=hsvc_state,
+                embedded_index=embedded_index,
             )
         with torch.no_grad():
             if self.prepared_decoder is None or self.prepared_decoder() is not net_g:
@@ -109,6 +111,8 @@ class OptimizedPipeline(engine.Pipeline):
                 feats = self._retrieve_speaker_embeddings(
                     feats, index, big_npy, index_rate
                 )
+            elif embedded_index is not None and index_rate > 0:
+                feats = embedded_index.retrieve_torch(feats, index_rate)
             feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(
                 0, 2, 1
             )
@@ -157,6 +161,7 @@ class OptimizedPipeline(engine.Pipeline):
         proposed_pitch_threshold,
         audio_fullband=None,
         hsvc_clarity=True,
+        embedded_index=None,
     ):
         if self.is_hsvc:
             return super().pipeline(
@@ -178,8 +183,12 @@ class OptimizedPipeline(engine.Pipeline):
                 proposed_pitch_threshold,
                 audio_fullband=audio_fullband,
                 hsvc_clarity=hsvc_clarity,
+                embedded_index=embedded_index,
             )
         index, big_npy = self.index_cache.get(file_index, index_rate)
+        active_embedded_index = (
+            embedded_index if (index is None and index_rate > 0) else None
+        )
         audio = engine.signal.filtfilt(engine.bh, engine.ah, audio)
         opt_ts = []
         if len(audio) + self.window > self.t_max:
@@ -248,6 +257,7 @@ class OptimizedPipeline(engine.Pipeline):
                     index_rate,
                     version,
                     protect,
+                    embedded_index=active_embedded_index,
                 )[self.t_pad_tgt : -self.t_pad_tgt]
             )
             start = cut
@@ -264,6 +274,7 @@ class OptimizedPipeline(engine.Pipeline):
                 index_rate,
                 version,
                 protect,
+                embedded_index=active_embedded_index,
             )[self.t_pad_tgt : -self.t_pad_tgt]
         )
         audio_opt = np.concatenate(converted)
