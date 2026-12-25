@@ -1977,5 +1977,19 @@
   "{label} numeric value": "{label} 수치",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} 님이 액세스를 요청하고 있습니다. 브리지 모드에서 코드 {code}를 확인하세요.",
   "{n} files selected": "파일 {n}개 선택됨",
-  "…or pick from assets/audios": "…또는 assets/audios에서 선택"
+  "…or pick from assets/audios": "…또는 assets/audios에서 선택",
+  "Embed Native Index": "네이티브 인덱스 내장",
+  "Embed Index": "인덱스 내장",
+  "Embedded Index": "내장 인덱스",
+  "Native Index": "네이티브 인덱스",
+  "Native INT8 (Embedded)": "네이티브 INT8(내장)",
+  "Step 2 — Model Training": "2단계 — 모델 학습",
+  "Step 3 — Embed Native Index": "3단계 — 네이티브 인덱스 내장",
+  "Single-pass prepare and train with built-in native index (HSVC).": "단일 패스 준비 및 내장 네이티브 인덱스를 포함한 학습(HSVC).",
+  "Generator weights with built-in native feature index.": "내장 네이티브 특징 인덱스가 포함된 생성기 가중치.",
+  "Generator and discriminator weights with built-in native index.": "내장 네이티브 인덱스가 포함된 생성기 및 판별기 가중치.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "선택 사항: 경량 순수 텐서 인덱스를 .pth 모델 내부에 다시 생성하거나 내장합니다.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "약 3 MB 크기의 순수 텐서 특징 인덱스를 HSVC .pth 체크포인트에 직접 내장합니다. 별도의 .index 파일이 필요 없습니다.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "약 3 MB 크기의 순수 텐서 인덱스를 HSVC .pth 체크포인트에 직접 내장합니다. 학습 시 자동으로 수행됩니다.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "준비된 HSVC 특징을 4,096개의 INT8 프로토타입으로 클러스터링하여 .pth 파일에 저장하므로 오프라인 및 실시간 추론에 별도의 .index 파일이 필요하지 않습니다."
 }

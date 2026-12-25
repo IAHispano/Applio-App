@@ -1977,5 +1977,19 @@
   "{label} numeric value": "القيمة الرقمية لـ {label}",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "يطلب {name} الوصول. تحقق من الرمز {code} في وضع الجسر.",
   "{n} files selected": "تم تحديد {n} ملفات",
-  "…or pick from assets/audios": "…أو اختر من assets/audios"
+  "…or pick from assets/audios": "…أو اختر من assets/audios",
+  "Embed Native Index": "تضمين الفهرس الأصلي",
+  "Embed Index": "تضمين الفهرس",
+  "Embedded Index": "الفهرس المضمّن",
+  "Native Index": "فهرس أصلي",
+  "Native INT8 (Embedded)": "INT8 أصلي (مضمّن)",
+  "Step 2 — Model Training": "الخطوة 2 — تدريب النموذج",
+  "Step 3 — Embed Native Index": "الخطوة 3 — تضمين الفهرس الأصلي",
+  "Single-pass prepare and train with built-in native index (HSVC).": "تحضير من خطوة واحدة وتدريب مع فهرس أصلي مدمج (HSVC).",
+  "Generator weights with built-in native feature index.": "أوزان المولّد مع فهرس ميزات أصلي مدمج.",
+  "Generator and discriminator weights with built-in native index.": "أوزان المولّد والمميّز مع فهرس أصلي مدمج.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "اختياري: أعد بناء أو ضمّن فهرس الموترات المدمج داخل ملف .pth.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "يضمّن فهرس ميزات مدمج (~3 ميغابايت) مباشرة داخل ملف .pth لـ HSVC دون الحاجة لملف .index خارجي.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "يضمّن فهرسًا مدمجًا (~3 ميغابايت) مباشرة داخل ملف .pth لـ HSVC. يتم ذلك تلقائيًا أثناء التدريب.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "يجمع ميزات HSVC المحضّرة في 4,096 نموذجًا أوليًا بصيغة INT8 ويخزّنها داخل ملف .pth — لا حاجة لملف .index منفصل للاستدلال دون اتصال أو في الوقت الفعلي."
 }

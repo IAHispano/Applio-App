@@ -1947,5 +1947,19 @@
   "{label} numeric value": "{label} numeric value",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} is requesting access. Check code {code} in Bridge Mode.",
   "{n} files selected": "{n} files selected",
-  "…or pick from assets/audios": "…or pick from assets/audios"
+  "…or pick from assets/audios": "…or pick from assets/audios",
+  "Embed Native Index": "Embed Native Index",
+  "Embed Index": "Embed Index",
+  "Embedded Index": "Embedded Index",
+  "Native Index": "Native Index",
+  "Native INT8 (Embedded)": "Native INT8 (Embedded)",
+  "Step 2 — Model Training": "Step 2 — Model Training",
+  "Step 3 — Embed Native Index": "Step 3 — Embed Native Index",
+  "Single-pass prepare and train with built-in native index (HSVC).": "Single-pass prepare and train with built-in native index (HSVC).",
+  "Generator weights with built-in native feature index.": "Generator weights with built-in native feature index.",
+  "Generator and discriminator weights with built-in native index.": "Generator and discriminator weights with built-in native index.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference."
 }

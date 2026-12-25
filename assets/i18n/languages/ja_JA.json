@@ -1977,5 +1977,19 @@
   "{label} numeric value": "{label} の数値",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} がアクセスを要求しています。ブリッジモードでコード {code} を確認してください。",
   "{n} files selected": "{n}個のファイルを選択",
-  "…or pick from assets/audios": "…または assets/audios から選択"
+  "…or pick from assets/audios": "…または assets/audios から選択",
+  "Embed Native Index": "ネイティブインデックスを埋め込む",
+  "Embed Index": "インデックスを埋め込む",
+  "Embedded Index": "埋め込みインデックス",
+  "Native Index": "ネイティブインデックス",
+  "Native INT8 (Embedded)": "ネイティブ INT8（埋め込み）",
+  "Step 2 — Model Training": "ステップ 2 — モデル学習",
+  "Step 3 — Embed Native Index": "ステップ 3 — ネイティブインデックスを埋め込む",
+  "Single-pass prepare and train with built-in native index (HSVC).": "シングルパス準備とネイティブインデックス内蔵学習（HSVC）。",
+  "Generator weights with built-in native feature index.": "ネイティブ特徴量インデックス内蔵のジェネレータ重み。",
+  "Generator and discriminator weights with built-in native index.": "ネイティブインデックス内蔵のジェネレータおよび識別器の重み。",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "任意：コンパクトな純粋テンソルインデックスを .pth モデル内に再構築または埋め込みます。",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "コンパクト（約3 MB）な純粋テンソル特徴量インデックスを HSVC の .pth ファイルに直接埋め込みます。外部の .index ファイルは不要です。",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "コンパクト（約3 MB）な純粋テンソルインデックスを HSVC の .pth ファイル内に直接埋め込みます。学習時に自動で実行されます。",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "準備済みの HSVC 特徴量を 4,096 個の INT8 プロトタイプにクラスタリングして .pth ファイル内に保存します。オフラインおよびリアルタイム推論で別個の .index ファイルは不要です。"
 }

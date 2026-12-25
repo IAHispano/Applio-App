@@ -23,6 +23,7 @@ export interface ModelMetadata {
   speakers_id?: string | number;
   version?: string;
   architecture?: string;
+  embedded_index?: string;
 }
 
 function formatSampleRate(sr?: string): string {
@@ -108,6 +109,11 @@ export default function ModelInfoCard({
               {metadata?.version && metadata.version !== "None" && (
                 <Badge variant="neutral" size="sm">
                   {metadata.version}
+                </Badge>
+              )}
+              {metadata?.embedded_index && metadata.embedded_index !== "None" && (
+                <Badge variant="info" size="sm">
+                  {t("Native Index")}
                 </Badge>
               )}
               {loading && !metadata && (
@@ -221,6 +227,9 @@ export default function ModelInfoCard({
               label={t("Speakers ID")}
               value={metadata.speakers_id !== undefined ? String(metadata.speakers_id) : "0"}
             />
+            {metadata.embedded_index && metadata.embedded_index !== "None" && (
+              <StatTile label={t("Embedded Index")} value={metadata.embedded_index} />
+            )}
           </div>
 
           {/* Model Hash pill */}

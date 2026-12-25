@@ -1977,5 +1977,19 @@
   "{label} numeric value": "{label} sayısal değeri",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} erişim istiyor. Köprü modunda {code} kodunu kontrol edin.",
   "{n} files selected": "{n} dosya seçildi",
-  "…or pick from assets/audios": "…veya assets/audios dizininden seçin"
+  "…or pick from assets/audios": "…veya assets/audios dizininden seçin",
+  "Embed Native Index": "Yerel İndeksi Göm",
+  "Embed Index": "İndeksi Göm",
+  "Embedded Index": "Gömülü İndeks",
+  "Native Index": "Yerel İndeks",
+  "Native INT8 (Embedded)": "Yerel INT8 (Gömülü)",
+  "Step 2 — Model Training": "Adım 2 — Model Eğitimi",
+  "Step 3 — Embed Native Index": "Adım 3 — Yerel İndeksi Göm",
+  "Single-pass prepare and train with built-in native index (HSVC).": "Yerleşik yerel indeksle tek aşamalı hazırlık ve eğitim (HSVC).",
+  "Generator weights with built-in native feature index.": "Yerleşik yerel özellik indeksine sahip üretici ağırlıkları.",
+  "Generator and discriminator weights with built-in native index.": "Yerleşik yerel indeksli üretici ve ayırt edici ağırlıkları.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "İsteğe bağlı: kompakt saf tensör indeksini yeniden oluşturun veya .pth modeline gömün.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "Yaklaşık 3 MB boyutunda saf tensör özellik indeksini doğrudan HSVC .pth dosyasına gömer. Harici .index dosyası gerekmez.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "Yaklaşık 3 MB boyutunda saf tensör indeksini doğrudan HSVC .pth dosyasına gömer. Eğitim sırasında otomatik olarak yapılır.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "Hazırlanan HSVC özelliklerini 4.096 INT8 prototipe kümeleyip .pth dosyasının içine kaydeder; çevrimdışı veya gerçek zamanlı çıkarım için ayrı bir .index dosyası gerekmez."
 }

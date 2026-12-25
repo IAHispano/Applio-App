@@ -109,8 +109,12 @@ export default function TrainingModal({ controls }: { controls: TrainingModalPro
     <Modal
       isOpen={activeModal === "train"}
       onClose={() => setActiveModal(null)}
-      title={t("Step 3 — Model Training")}
-      description={t("Generator and discriminator weights with automatic index build.")}
+      title={t(architecture === "HSVC" ? "Step 2 — Model Training" : "Step 3 — Model Training")}
+      description={t(
+        architecture === "HSVC"
+          ? "Generator and discriminator weights with built-in native index."
+          : "Generator and discriminator weights with automatic index build.",
+      )}
       size="xl"
       icon={<Flame size={18} className="text-white" />}
     >
@@ -142,22 +146,24 @@ export default function TrainingModal({ controls }: { controls: TrainingModalPro
               </CustomSelect>
             </div>
           )}
-          <div>
-            <label htmlFor="modal-train-index-algo">{t("Index Algorithm")}</label>
-            <CustomSelect
-              id="modal-train-index-algo"
-              value={indexAlgo}
-              onChange={(e) => setIndexAlgo(e.target.value)}
-              className="w-full mt-1"
-              description={t(SETTING_HELP.indexAlgorithm)}
-            >
-              {["Auto", "Faiss", "KMeans"].map((s) => (
-                <option key={s} value={s}>
-                  {s === "Auto" ? t("Auto") : s}
-                </option>
-              ))}
-            </CustomSelect>
-          </div>
+          {architecture !== "HSVC" && (
+            <div>
+              <label htmlFor="modal-train-index-algo">{t("Index Algorithm")}</label>
+              <CustomSelect
+                id="modal-train-index-algo"
+                value={indexAlgo}
+                onChange={(e) => setIndexAlgo(e.target.value)}
+                className="w-full mt-1"
+                description={t(SETTING_HELP.indexAlgorithm)}
+              >
+                {["Auto", "Faiss", "KMeans"].map((s) => (
+                  <option key={s} value={s}>
+                    {s === "Auto" ? t("Auto") : s}
+                  </option>
+                ))}
+              </CustomSelect>
+            </div>
+          )}
           <div>
             <SliderField
               id="modal-train-total-epoch"
@@ -200,6 +206,15 @@ export default function TrainingModal({ controls }: { controls: TrainingModalPro
       <section className="modal-section" aria-label={t("Checkpoints & performance")}>
         <h3 className="modal-section-title">{t("Checkpoints & performance")}</h3>
         <div className="modal-option-grid">
+          {architecture === "HSVC" && (
+            <ToggleField
+              id="modal-train-hsvc-embed-index"
+              label={t("Embed Native Index")}
+              checked={indexAlgo !== "Skip"}
+              onChange={(enabled) => setIndexAlgo(enabled ? "Auto" : "Skip")}
+              description={t(SETTING_HELP.hsvcEmbedIndex)}
+            />
+          )}
           <ToggleField
             id="modal-train-pretrained"
             label={t("Use pretrained model")}

@@ -1977,5 +1977,19 @@
   "{label} numeric value": "Giá trị số {label}",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} đang yêu cầu quyền truy cập. Kiểm tra mã {code} trong chế độ cầu nối.",
   "{n} files selected": "Đã chọn {n} tệp",
-  "…or pick from assets/audios": "…hoặc chọn từ assets/audios"
+  "…or pick from assets/audios": "…hoặc chọn từ assets/audios",
+  "Embed Native Index": "Nhúng chỉ mục gốc",
+  "Embed Index": "Nhúng chỉ mục",
+  "Embedded Index": "Chỉ mục nhúng",
+  "Native Index": "Chỉ mục gốc",
+  "Native INT8 (Embedded)": "INT8 gốc (Nhúng)",
+  "Step 2 — Model Training": "Bước 2 — Huấn luyện mô hình",
+  "Step 3 — Embed Native Index": "Bước 3 — Nhúng chỉ mục gốc",
+  "Single-pass prepare and train with built-in native index (HSVC).": "Chuẩn bị một bước và huấn luyện kèm chỉ mục gốc tích hợp (HSVC).",
+  "Generator weights with built-in native feature index.": "Trọng số bộ sinh kèm chỉ mục đặc trưng gốc tích hợp.",
+  "Generator and discriminator weights with built-in native index.": "Trọng số bộ sinh và bộ phân biệt kèm chỉ mục gốc tích hợp.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "Tùy chọn: tạo lại hoặc nhúng chỉ mục tensor gọn nhẹ trực tiếp vào tệp mô hình .pth.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "Nhúng chỉ mục đặc trưng tensor gọn nhẹ (~3 MB) trực tiếp vào tệp .pth của HSVC. Không cần tệp .index bên ngoài.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "Nhúng chỉ mục tensor gọn nhẹ (~3 MB) trực tiếp vào tệp .pth của HSVC. Đã được thực hiện tự động khi huấn luyện.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "Phân cụm các đặc trưng HSVC đã chuẩn bị thành 4.096 nguyên mẫu INT8 và lưu trong tệp .pth — không cần tệp .index riêng cho suy luận ngoại tuyến hoặc thời gian thực."
 }

@@ -1977,5 +1977,19 @@
   "{label} numeric value": "nilai numerik {label}",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} meminta akses. Periksa kode {code} di mode jembatan.",
   "{n} files selected": "{n} berkas dipilih",
-  "…or pick from assets/audios": "…atau pilih dari assets/audios"
+  "…or pick from assets/audios": "…atau pilih dari assets/audios",
+  "Embed Native Index": "Sematkan Indeks Asli",
+  "Embed Index": "Sematkan Indeks",
+  "Embedded Index": "Indeks Tertanam",
+  "Native Index": "Indeks Asli",
+  "Native INT8 (Embedded)": "INT8 Asli (Tertanam)",
+  "Step 2 — Model Training": "Langkah 2 — Pelatihan Model",
+  "Step 3 — Embed Native Index": "Langkah 3 — Sematkan Indeks Asli",
+  "Single-pass prepare and train with built-in native index (HSVC).": "Persiapan satu tahap dan pelatihan dengan indeks asli bawaan (HSVC).",
+  "Generator weights with built-in native feature index.": "Bobot generator dengan indeks fitur asli bawaan.",
+  "Generator and discriminator weights with built-in native index.": "Bobot generator dan diskriminator dengan indeks asli bawaan.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "Opsional: bangun ulang atau sematkan indeks tensor ringkas ke dalam model .pth.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "Menyematkan indeks fitur tensor ringkas (~3 MB) langsung ke dalam file .pth HSVC. Tidak diperlukan file .index eksternal.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "Menyematkan indeks tensor ringkas (~3 MB) langsung ke dalam file .pth HSVC. Sudah dilakukan otomatis saat pelatihan.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "Mengelompokkan fitur HSVC yang disiapkan menjadi 4.096 prototipe INT8 dan menyimpannya di dalam file .pth — tidak perlu file .index terpisah untuk inferensi offline maupun realtime."
 }

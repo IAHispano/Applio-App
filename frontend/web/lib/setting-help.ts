@@ -59,6 +59,8 @@ export const SETTING_HELP = {
   vocoder: "Choose the network that synthesizes audio. Changing it requires compatible pretrained weights.",
   indexAlgorithm:
     "Choose how extracted features are organized into an index. Auto selects the method for you.",
+  hsvcEmbedIndex:
+    "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.",
   normalize: "Normalize before preprocessing, after preprocessing, or not at all.",
   cutting:
     "Choose how recordings are split into training clips: Skip keeps them intact, Simple uses fixed clips, Automatic uses silence.",

@@ -415,7 +415,7 @@ export default function TrainPage() {
 
   async function runIndex() {
     if (!needModel()) return;
-    const ok = await run("/api/train/index", { modelName, indexAlgorithm: indexAlgo }, "index");
+    const ok = await run("/api/train/index", { modelName, architecture, indexAlgorithm: indexAlgo }, "index");
     if (ok) setActiveModal(null);
   }
 
@@ -436,7 +436,6 @@ export default function TrainPage() {
     ? [
         { n: 1, label: t("Prepare"), stage: "Preprocessing dataset…" },
         { n: 2, label: t("Train"), stage: "Training model…" },
-        { n: 3, label: t("Index"), stage: "Generating index…" },
       ]
     : [
         { n: 1, label: t("Preprocess"), stage: "Preprocessing dataset…" },
@@ -478,15 +477,15 @@ export default function TrainPage() {
           key: "train",
           icon: Flame,
           title: t("Model Training"),
-          desc: t("Generator and discriminator weights."),
+          desc: t("Generator weights with built-in native feature index."),
           action: t("Start Training"),
         },
         {
           key: "index",
           icon: Database,
-          title: t("Feature Index"),
-          desc: t("FAISS/KMeans index for inference retrieval."),
-          action: t("Generate Index"),
+          title: t("Embed Native Index"),
+          desc: t("Optional: rebuild or embed the compact pure-tensor index inside the .pth model."),
+          action: t("Embed Index"),
         },
       ]
     : [
@@ -508,15 +507,15 @@ export default function TrainPage() {
           key: "train",
           icon: Flame,
           title: t("Model Training"),
-          desc: t("Generator and discriminator weights."),
+          desc: t("Generator weights with built-in native feature index."),
           action: t("Start Training"),
         },
         {
           key: "index",
           icon: Database,
-          title: t("Feature Index"),
-          desc: t("FAISS/KMeans index for inference retrieval."),
-          action: t("Generate Index"),
+          title: t("Embed Native Index"),
+          desc: t("Optional: rebuild or embed the compact pure-tensor index inside the .pth model."),
+          action: t("Embed Index"),
         },
       ];
 
@@ -801,6 +800,7 @@ export default function TrainPage() {
       {/* Step 4 modal: Index */}
       <IndexModal
         controls={{
+          architecture,
           activeModal,
           setActiveModal,
           modelName,

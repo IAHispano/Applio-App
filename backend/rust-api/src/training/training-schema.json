@@ -321,6 +321,15 @@
       "pattern": "^[^\\r\\n]*$"
     },
     {
+      "name": "architecture",
+      "default": "RVC",
+      "type": "enum",
+      "values": [
+        "RVC",
+        "HSVC"
+      ]
+    },
+    {
       "name": "indexAlgorithm",
       "default": "Auto",
       "type": "enum",

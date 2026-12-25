@@ -1977,5 +1977,19 @@
   "{label} numeric value": "{label} 数值",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} 正在请求访问。请在桥接模式中核对代码 {code}。",
   "{n} files selected": "已选择 {n} 个文件",
-  "…or pick from assets/audios": "…或从 assets/audios 中选择"
+  "…or pick from assets/audios": "…或从 assets/audios 中选择",
+  "Embed Native Index": "嵌入原生索引",
+  "Embed Index": "嵌入索引",
+  "Embedded Index": "内嵌索引",
+  "Native Index": "原生索引",
+  "Native INT8 (Embedded)": "原生 INT8（内嵌）",
+  "Step 2 — Model Training": "第 2 步 — 模型训练",
+  "Step 3 — Embed Native Index": "第 3 步 — 嵌入原生索引",
+  "Single-pass prepare and train with built-in native index (HSVC).": "单阶段数据准备与内置原生索引训练（HSVC）。",
+  "Generator weights with built-in native feature index.": "内置原生特征索引的生成器权重。",
+  "Generator and discriminator weights with built-in native index.": "内置原生索引的生成器和判别器权重。",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "可选：重建或将紧凑的纯张量索引嵌入 .pth 模型中。",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "将紧凑的（约 3 MB）纯张量特征索引直接嵌入 HSVC .pth 检查点中，无需外部 .index 文件。",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "将紧凑的（约 3 MB）纯张量索引直接嵌入 HSVC .pth 检查点中。训练时已自动完成。",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "将准备好的 HSVC 特征聚类为 4,096 个 INT8 原型并保存在 .pth 文件内，离线和实时推理均无需单独的 .index 文件。"
 }

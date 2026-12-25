@@ -286,6 +286,9 @@ pub fn train(params: &Value, pretrained: &[String; 2], logs: &Path) -> Vec<Strin
         if params["cacheDataInGpu"] == true {
             args.push("--cache-data-in-gpu".into());
         }
+        if string(params, "indexAlgorithm").eq_ignore_ascii_case("skip") {
+            args.push("--no-embed-index".into());
+        }
         return args;
     }
     vec![
@@ -313,5 +316,22 @@ pub fn index(params: &Value, logs: &Path) -> Vec<String> {
             .to_string_lossy()
             .into_owned(),
         string(params, "indexAlgorithm"),
+    ]
+}
+pub fn hsvc_embed_index(model_file: &Path, directory: &Path) -> Vec<String> {
+    let prepared_feats = directory.join("hsvc_prepared").join("features");
+    let feat_dir = if prepared_feats.is_dir() {
+        prepared_feats
+    } else {
+        directory.join("extracted")
+    };
+    vec![
+        "-m".into(),
+        "hsvc.cli".into(),
+        "embed-index".into(),
+        "--model".into(),
+        model_file.to_string_lossy().into_owned(),
+        "--feat-dir".into(),
+        feat_dir.to_string_lossy().into_owned(),
     ]
 }

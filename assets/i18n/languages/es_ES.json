@@ -1977,5 +1977,19 @@
   "{label} numeric value": "Valor numérico de {label}",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} solicita acceso. Comprueba el código {code} en el modo puente.",
   "{n} files selected": "{n} archivos seleccionados",
-  "…or pick from assets/audios": "…o elige de assets/audios"
+  "…or pick from assets/audios": "…o elige de assets/audios",
+  "Embed Native Index": "Incrustar índice nativo",
+  "Embed Index": "Incrustar índice",
+  "Embedded Index": "Índice incrustado",
+  "Native Index": "Índice nativo",
+  "Native INT8 (Embedded)": "INT8 nativo (incrustado)",
+  "Step 2 — Model Training": "Paso 2 — Entrenamiento del modelo",
+  "Step 3 — Embed Native Index": "Paso 3 — Incrustar índice nativo",
+  "Single-pass prepare and train with built-in native index (HSVC).": "Preparación en un solo paso y entrenamiento con índice nativo integrado (HSVC).",
+  "Generator weights with built-in native feature index.": "Pesos del generador con índice nativo de características integrado.",
+  "Generator and discriminator weights with built-in native index.": "Pesos del generador y discriminador con índice nativo integrado.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "Opcional: reconstruye o incrusta el índice compacto de tensores dentro del modelo .pth.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "Incrusta un índice de características compacto (~3 MB) basado en tensores directamente en el archivo .pth de HSVC. No se necesita ningún archivo .index externo.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "Incrusta un índice compacto (~3 MB) basado en tensores directamente dentro del archivo .pth de HSVC. Ya se realiza automáticamente durante el entrenamiento.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "Agrupa las características preparadas de HSVC en 4.096 prototipos INT8 y los guarda dentro del archivo .pth; no se necesita un archivo .index separado para inferencia offline o en tiempo real."
 }

@@ -80,7 +80,9 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
         icon={<Zap size={18} className="text-white" />}
         title={t("Automatic Training")}
         description={t(
-          isHsvc ? "Single-pass prepare, train, and index (HSVC)." : "Preprocess, extract, train, and index.",
+          isHsvc
+            ? "Single-pass prepare and train with built-in native index (HSVC)."
+            : "Preprocess, extract, train, and index.",
         )}
         action={
           <Badge
@@ -97,11 +99,12 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
       />
 
       <ol
-        className={`grid grid-cols-2 ${isHsvc ? "xl:grid-cols-3" : "xl:grid-cols-4"} gap-3 list-none p-0 m-0`}
+        className={`grid grid-cols-2 ${isHsvc ? "xl:grid-cols-2" : "xl:grid-cols-4"} gap-3 list-none p-0 m-0`}
         aria-label={t("Automatic Training")}
       >
         {pipelinePhases.map((phase, index) => {
           const skipIndex =
+            !isHsvc &&
             index === pipelinePhases.length - 1 &&
             (automaticJob?.params?.indexAlgorithm ?? indexAlgo) === "Skip";
           const done = !skipIndex && (automaticJob?.status === "done" || currentPhase > index);
@@ -260,25 +263,34 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
                 </CustomSelect>
               </div>
             )}
-            <div>
-              <label htmlFor="auto-index-algo">{t("Index Algorithm")}</label>
-              <CustomSelect
-                id="auto-index-algo"
-                value={indexAlgo}
-                onChange={(event) => setIndexAlgo(event.target.value)}
-                description={t(SETTING_HELP.indexAlgorithm)}
-                className="w-full mt-1"
-              >
-                {["Auto", "Faiss", "KMeans", "Skip"].map((value) => (
-                  <option key={value} value={value}>
-                    {value === "Skip" ? t("Skip") : value}
-                  </option>
-                ))}
-              </CustomSelect>
-            </div>
+            {!isHsvc && (
+              <div>
+                <label htmlFor="auto-index-algo">{t("Index Algorithm")}</label>
+                <CustomSelect
+                  id="auto-index-algo"
+                  value={indexAlgo}
+                  onChange={(event) => setIndexAlgo(event.target.value)}
+                  description={t(SETTING_HELP.indexAlgorithm)}
+                  className="w-full mt-1"
+                >
+                  {["Auto", "Faiss", "KMeans", "Skip"].map((value) => (
+                    <option key={value} value={value}>
+                      {value === "Skip" ? t("Skip") : value}
+                    </option>
+                  ))}
+                </CustomSelect>
+              </div>
+            )}
           </div>
           {isHsvc && (
-            <div className="pt-3">
+            <div className="pt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <ToggleField
+                id="auto-hsvc-embed-index"
+                label={t("Embed Native Index")}
+                checked={indexAlgo !== "Skip"}
+                onChange={(enabled) => setIndexAlgo(enabled ? "Auto" : "Skip")}
+                description={t(SETTING_HELP.hsvcEmbedIndex)}
+              />
               <ToggleField
                 id="auto-hsvc-filter-bad"
                 label={t("Filter corrupted / heavily clipped slices")}

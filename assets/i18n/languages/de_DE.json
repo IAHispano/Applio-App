@@ -1977,5 +1977,19 @@
   "{label} numeric value": "Numerischer Wert für {label}",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} fordert Zugriff an. Prüfe den Code {code} im Brückenmodus.",
   "{n} files selected": "{n} Dateien ausgewählt",
-  "…or pick from assets/audios": "…oder aus assets/audios auswählen"
+  "…or pick from assets/audios": "…oder aus assets/audios auswählen",
+  "Embed Native Index": "Nativen Index einbetten",
+  "Embed Index": "Index einbetten",
+  "Embedded Index": "Eingebetteter Index",
+  "Native Index": "Nativer Index",
+  "Native INT8 (Embedded)": "Natives INT8 (eingebettet)",
+  "Step 2 — Model Training": "Schritt 2 — Modelltraining",
+  "Step 3 — Embed Native Index": "Schritt 3 — Nativen Index einbetten",
+  "Single-pass prepare and train with built-in native index (HSVC).": "Einstufige Vorbereitung und Training mit integriertem nativem Index (HSVC).",
+  "Generator weights with built-in native feature index.": "Generator-Gewichte mit integriertem nativem Merkmalsindex.",
+  "Generator and discriminator weights with built-in native index.": "Generator- und Diskriminator-Gewichte mit integriertem nativem Index.",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "Optional: kompakten reinen Tensor-Index neu erstellen oder in die .pth-Datei einbetten.",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "Bettet einen kompakten (~3 MB) reinen Tensor-Merkmalsindex direkt in die HSVC-.pth-Datei ein. Keine externe .index-Datei erforderlich.",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "Bettet einen kompakten (~3 MB) reinen Tensor-Index direkt in die HSVC-.pth-Datei ein. Geschieht beim Training bereits automatisch.",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "Clustert vorbereitete HSVC-Merkmale in 4.096 INT8-Prototypen und speichert sie in der .pth-Datei — keine separate .index-Datei für Offline- oder Echtzeit-Inferenz erforderlich."
 }

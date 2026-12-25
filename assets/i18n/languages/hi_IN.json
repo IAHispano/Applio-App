@@ -1977,5 +1977,19 @@
   "{label} numeric value": "{label} संख्यात्मक मान",
   "{name} is requesting access. Check code {code} in Bridge Mode.": "{name} एक्सेस का अनुरोध कर रहा है। ब्रिज मोड में कोड {code} जाँचें।",
   "{n} files selected": "{n} फ़ाइलें चुनी गईं",
-  "…or pick from assets/audios": "…या assets/audios से चुनें"
+  "…or pick from assets/audios": "…या assets/audios से चुनें",
+  "Embed Native Index": "नेटिव इंडेक्स एम्बेड करें",
+  "Embed Index": "इंडेक्स एम्बेड करें",
+  "Embedded Index": "एम्बेडेड इंडेक्स",
+  "Native Index": "नेटिव इंडेक्स",
+  "Native INT8 (Embedded)": "नेटिव INT8 (एम्बेडेड)",
+  "Step 2 — Model Training": "चरण 2 — मॉडल प्रशिक्षण",
+  "Step 3 — Embed Native Index": "चरण 3 — नेटिव इंडेक्स एम्बेड करें",
+  "Single-pass prepare and train with built-in native index (HSVC).": "बिल्ट-इन नेटिव इंडेक्स के साथ सिंगल-पास तैयारी और प्रशिक्षण (HSVC)।",
+  "Generator weights with built-in native feature index.": "बिल्ट-इन नेटिव फीचर इंडेक्स के साथ जनरेटर वेट्स।",
+  "Generator and discriminator weights with built-in native index.": "बिल्ट-इन नेटिव इंडेक्स के साथ जनरेटर और डिस्क्रिमिनेटर वेट्स।",
+  "Optional: rebuild or embed the compact pure-tensor index inside the .pth model.": "वैकल्पिक: .pth मॉडल के अंदर कॉम्पैक्ट प्योर-टेंसर इंडेक्स को फिर से बनाएं या एम्बेड करें।",
+  "Embed a compact (~3 MB) pure-tensor feature index directly inside the HSVC .pth checkpoint. No external .index file is needed.": "लगभग 3 MB का कॉम्पैक्ट प्योर-टेंसर फीचर इंडेक्स सीधे HSVC .pth चेकपॉइंट में एम्बेड करता है। अलग .index फ़ाइल की आवश्यकता नहीं है।",
+  "Embeds a compact (~3 MB) pure-tensor index directly inside the HSVC .pth checkpoint. Already done automatically during training.": "लगभग 3 MB का कॉम्पैक्ट प्योर-टेंसर इंडेक्स सीधे HSVC .pth चेकपॉइंट में एम्बेड करता है। यह प्रशिक्षण के दौरान अपने आप हो जाता है।",
+  "Clusters prepared HSVC features into 4,096 INT8 prototypes and stores them inside the .pth file — no separate .index file is needed for offline or realtime inference.": "तैयार HSVC फीचर्स को 4,096 INT8 प्रोटोटाइप में क्लस्टर करके .pth फ़ाइल में सेव करता है — ऑफ़लाइन या रीयलटाइम इन्फरेंस के लिए अलग .index फ़ाइल की ज़रूरत नहीं है।"
 }

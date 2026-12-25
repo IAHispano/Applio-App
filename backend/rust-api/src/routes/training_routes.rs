@@ -884,7 +884,7 @@ async fn run(
             if pipeline {
                 engine
                     .jobs
-                    .log(&job.id, ">>> [1/3] Preparing Dataset (HSVC Single-Pass)...");
+                    .log(&job.id, ">>> [1/2] Preparing Dataset (HSVC Single-Pass)...");
             }
             let stdout = step(
                 &engine,
@@ -948,7 +948,7 @@ async fn run(
                 &job.id,
                 &format!(
                     ">>> {} Training {} Model ({} epochs, batch size {})...",
-                    if is_hsvc { "[2/3]" } else { "[3/4]" },
+                    if is_hsvc { "[2/2]" } else { "[3/4]" },
                     if is_hsvc { "HSVC" } else { "RVC" },
                     p["totalEpoch"],
                     p["batchSize"]
@@ -985,21 +985,45 @@ async fn run(
             if pipeline { "!" } else { "." }
         );
     }
-    if kind == "index" || (kind == "train" || pipeline) && p["indexAlgorithm"] != "Skip" {
+    if is_hsvc && kind == "index" {
+        let model_file = directory.join(format!("{name}.pth"));
+        let target_model = if model_file.is_file() {
+            model_file
+        } else {
+            artifacts::trained(&directory, &name, &HashMap::new(), 0)?
+        };
+        engine.jobs.log(
+            &job.id,
+            &format!(
+                ">>> Embedding native feature index into {}...",
+                target_model.display()
+            ),
+        );
+        step(
+            &engine,
+            &job,
+            &token,
+            params::hsvc_embed_index(&target_model, &directory),
+            "",
+            "Embedding native index…",
+            None,
+        )
+        .await?;
+        let relative = engine.runtime.model_relative(&target_model);
+        engine
+            .jobs
+            .log(&job.id, &format!("Native index embedded in: {relative}"));
+        message = format!("Native index embedded inside {name}.pth.");
+        output = Some(relative);
+    } else if !is_hsvc
+        && (kind == "index" || (kind == "train" || pipeline) && p["indexAlgorithm"] != "Skip")
+    {
         if kind == "train" || pipeline {
             engine.jobs.log(
                 &job.id,
                 &format!(
                     ">>> {}Generating Index ({})...",
-                    if pipeline {
-                        if is_hsvc {
-                            "[3/3] "
-                        } else {
-                            "[4/4] "
-                        }
-                    } else {
-                        ""
-                    },
+                    if pipeline { "[4/4] " } else { "" },
                     string(&p, "indexAlgorithm")
                 ),
             );
@@ -1031,7 +1055,14 @@ async fn run(
     }
     engine.jobs.stage(&job.id, "Checking output…", None, None);
     if pipeline {
-        engine.jobs.log(&job.id, ">>> [4/4] Verifying artifacts...");
+        engine.jobs.log(
+            &job.id,
+            if is_hsvc {
+                ">>> Verifying exported HSVC checkpoint (with embedded native index)..."
+            } else {
+                ">>> [4/4] Verifying artifacts..."
+            },
+        );
     }
     if let Some(model) = output.as_ref().filter(|_| kind == "train" || pipeline) {
         engine
@@ -1201,5 +1232,15 @@ directory = Path(sys.argv[1])
         assert_eq!(args[1], "hsvc.cli");
         assert_eq!(args[2], "train");
         assert!(args.contains(&"auto".into()));
+        assert!(!args.contains(&"--no-embed-index".into()));
+
+        let mut hsvc_skip = hsvc.clone();
+        hsvc_skip["indexAlgorithm"] = json!("Skip");
+        let skip_args = params::train(
+            &hsvc_skip,
+            &["base.pth".into(), "base_d.pth".into()],
+            Path::new("/logs"),
+        );
+        assert!(skip_args.contains(&"--no-embed-index".into()));
     }
 }
