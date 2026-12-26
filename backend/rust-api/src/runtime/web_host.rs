@@ -119,6 +119,56 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    #[ignore = "requires pnpm --filter @applio/desktop prepare:release"]
+    async fn staged_pages_are_reachable_through_the_native_router() {
+        let frontend = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../frontend");
+        let pages = frontend.join("web/app");
+        let export = frontend.join("desktop/resources/frontend/web/out");
+        let app = router(Router::new(), export.clone());
+        let mut directories = vec![pages.clone()];
+        while let Some(dir) = directories.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    directories.push(entry.path());
+                }
+            }
+            if !dir.join("page.tsx").is_file() {
+                continue;
+            }
+            let route = dir
+                .strip_prefix(&pages)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let file = if route.is_empty() { "index" } else { &route };
+            for (url, extension, mime) in [
+                (format!("/{route}"), "html", "text/html"),
+                (format!("/{file}.txt"), "txt", "text/x-component"),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{url}");
+                assert!(
+                    response.headers()["content-type"]
+                        .to_str()
+                        .unwrap()
+                        .starts_with(mime),
+                    "{url}"
+                );
+                let body = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+                    .await
+                    .unwrap();
+                let expected = std::fs::read(export.join(format!("{file}.{extension}"))).unwrap();
+                assert!(!body.is_empty() && body.as_ref() == expected, "{url}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn bridge_management_serves_exported_page_and_navigation_payload() {
         let export = tempfile::tempdir().unwrap();
         std::fs::write(export.path().join("bridge-mode.html"), "Bridge management").unwrap();

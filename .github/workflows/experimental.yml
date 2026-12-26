@@ -17,7 +17,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+
   prepare:
+    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

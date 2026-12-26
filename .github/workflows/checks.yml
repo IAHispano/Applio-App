@@ -1,0 +1,100 @@
+name: Desktop integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: '2'
+      NEXT_TELEMETRY_DISABLED: '1'
+      GRADIO_ANALYTICS_ENABLED: 'False'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'backend/applio/requirements*.txt'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Check pinned engine and Python adapters
+        run: |
+          node scripts/check-backend.mjs
+          python -m compileall -q core.py backend/python uvr
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libportaudio2 libsndfile1
+          uv pip install --system --torch-backend cpu -r backend/applio/requirements.txt pytest praat-parselmouth
+          pnpm install --frozen-lockfile --prefer-offline
+      - name: Test the exact pinned engine
+        working-directory: backend/applio
+        run: python -m pytest tests -ra
+      - name: Check types and stage production resources
+        run: |
+          pnpm -r typecheck
+          pnpm --filter @applio/desktop prepare:release
+      - name: Test native API and every staged page
+        run: |
+          node scripts/cargo.mjs fmt --all -- --check
+          node scripts/cargo.mjs test -p applio-api --lib -- --include-ignored
+      - name: Exercise packaged extraction against the pinned CLI without a GPU
+        working-directory: frontend/desktop/resources
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import sys
+          from tempfile import TemporaryDirectory
+          from unittest.mock import patch
+
+          from backend.python import extract as adapter
+          from backend.train.extract import extract as engine
+
+          with TemporaryDirectory() as tmp:
+              clips = Path(tmp, "sliced_audios")
+              clips.mkdir()
+              for i in range(258):
+                  (clips / f"{i}.wav").touch()
+              cache = Path(tmp, "extracted")
+              cache.mkdir()
+              (cache / "0.npy").touch()
+              sys.argv = ["extract.py", tmp, "rmvpe", "6", "0", "40000", "contentvec", "None", "2"]
+              with (
+                  patch.object(engine.torch.cuda, "is_available", return_value=True),
+                  patch.object(engine, "run_pitch_extraction") as pitch,
+                  patch.object(engine, "run_embedding_extraction") as embed,
+                  patch.object(engine, "generate_filelist") as filelist,
+              ):
+                  adapter.main()
+                  pitch.assert_called_once()
+                  assert [len(call.args[0]) for call in embed.call_args_list] == [256, 1]
+                  assert all(call.args[1:] == (["cuda:0"], "contentvec", "None", 6)
+                             for call in embed.call_args_list)
+                  files = [Path(f[0]).stem for call in embed.call_args_list for f in call.args[0]]
+                  assert set(files) == {str(i) for i in range(1, 258)}
+                  filelist.assert_called_once_with(tmp, 40000, 2)
+                  assert Path(tmp, "config.json").is_file()
+          PY
