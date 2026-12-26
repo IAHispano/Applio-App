@@ -222,7 +222,12 @@ pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
 }
 pub fn extract(params: &Value, logs: &Path) -> Vec<String> {
     vec![
-        "backend/train/extract/extract.py".into(),
+        if cfg!(windows) && params["gpu"] != "-" {
+            "backend/python/extract.py"
+        } else {
+            "backend/train/extract/extract.py"
+        }
+        .into(),
         logs.join(string(params, "modelName"))
             .to_string_lossy()
             .into_owned(),
@@ -334,4 +339,45 @@ pub fn hsvc_embed_index(model_file: &Path, directory: &Path) -> Vec<String> {
         "--feat-dir".into(),
         feat_dir.to_string_lossy().into_owned(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extraction_bounds_uncached_work_per_gpu() {
+        let root = tempfile::tempdir().unwrap();
+        let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../python/extract.py");
+        let status = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .current_dir(root.path())
+            .args([
+                "-c",
+                r#"
+import runpy, sys
+from pathlib import Path
+
+run = runpy.run_path(sys.argv[1])["run_embeddings"]
+files = [(i, None, None, f"{i}.npy") for i in range(514)]
+Path("1.npy").touch()
+calls = []
+def record(batch, devices, *args):
+    calls.append((batch, devices, args))
+
+gpus = ["cuda:0", "cuda:1"]
+args = ("contentvec", None, 6)
+run(record, files, gpus, *args)
+assert calls == [(files[:1] + files[2:513], gpus, args), (files[513:], gpus[:1], args)]
+calls.clear()
+run(record, files[1:2], gpus, *args)
+assert not calls
+run(record, files, ["cpu"], *args)
+assert calls == [(files, ["cpu"], args)]
+"#,
+            ])
+            .arg(adapter)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 }
