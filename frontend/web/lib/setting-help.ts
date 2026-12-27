@@ -114,7 +114,8 @@ export const SETTING_HELP = {
     "Name the destination folder for these uploaded files so you can find them in training settings.",
   rmvpe: "Neural pitch detection for speech and singing; suitable as a starting point for voice conversion.",
   hspe: "Harmonic-Spectral Pitch Estimation (100 Hz ONNX); high noise and reverb robustness with calibrated confidence.",
-  hspeFast: "Causal low-latency HSPE-Fast (40 ms lookahead, 100 Hz ONNX) optimized for fast CPU and live voice conversion.",
+  hspeFast:
+    "Causal low-latency HSPE-Fast (40 ms lookahead, 100 Hz ONNX) optimized for fast CPU and live voice conversion.",
   fcpe: "A lightweight neural pitch detector; compare its pitch stability and processing time with RMVPE.",
   swift: "An alternative pitch detector. Compare its results when another method misses notes.",
   architecture:
