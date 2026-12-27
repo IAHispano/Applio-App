@@ -13,7 +13,7 @@ export const CONVERSION_DEFAULTS: ConversionParameterValues = {
   indexRate: 0.75,
   volumeEnvelope: 1,
   protect: 0.5,
-  f0Method: "rmvpe",
+  f0Method: "hspe",
   inferenceEngine: "torch",
   onnxPrecision: "auto",
   embedderModel: "contentvec",

@@ -24,7 +24,7 @@ interface AcceptedExtraction {
 
 export default function F0CurveExtractor({ file, fallbackPath }: F0CurveExtractorProps) {
   const { t } = useI18n();
-  const [method, setMethod] = useWorkspaceState<MethodType>("F0CurveExtractor:extra:method", "rmvpe");
+  const [method, setMethod] = useWorkspaceState<MethodType>("F0CurveExtractor:extra:method", "hspe");
   const [jobId, setJobId] = useWorkspaceState<string | null>("F0CurveExtractor:extra:jobId", null);
   const [localError, setLocalError] = useWorkspaceState("F0CurveExtractor:extra:localError", "");
   const { job, error: jobError, setError: setJobError } = useJob(jobId);

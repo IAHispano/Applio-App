@@ -51,7 +51,7 @@ export default function TrainPage() {
   const [overlap, setOverlap] = useWorkspaceState("page:train:overlap", 0.3);
   const [processEffects, setProcessEffects] = useWorkspaceState("page:train:processEffects", false);
   const [normalizationMode, setNormalizationMode] = useWorkspaceState("page:train:normalizationMode", "none");
-  const [f0Method, setF0Method] = useWorkspaceState("page:train:f0Method", "rmvpe");
+  const [f0Method, setF0Method] = useWorkspaceState("page:train:f0Method", "hspe");
   const [embedder, setEmbedder] = useWorkspaceState("page:train:embedder", "contentvec");
   const [embedderCustom, setEmbedderCustom] = useWorkspaceState("page:train:embedderCustom", "");
   const [includeMutes, setIncludeMutes] = useWorkspaceState("page:train:includeMutes", 2);
@@ -86,7 +86,7 @@ export default function TrainPage() {
       setNormalizationMode("active_rms");
       setChunk(6.0);
       if (!["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"].includes(f0Method)) {
-        setF0Method("rmvpe");
+        setF0Method("hspe");
       }
     } else {
       setVocoder("HiFi-GAN");
@@ -95,7 +95,7 @@ export default function TrainPage() {
       setNormalizationMode("none");
       setChunk(3.0);
       if (!["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"].includes(f0Method)) {
-        setF0Method("rmvpe");
+        setF0Method("hspe");
       }
     }
   }

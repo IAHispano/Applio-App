@@ -83,7 +83,7 @@
     {
       "name": "f0Method",
       "type": "enum",
-      "default": "rmvpe",
+      "default": "hspe",
       "values": [
         "auto",
         "crepe",
