@@ -195,7 +195,7 @@ def interactive_mode():
             idx = prompt_with_default("Index (.index) path (optional)", "")
             pitch = int(prompt_with_default("Pitch shift (semitones, -24..24)", "0"))
             f0_m = prompt_with_default(
-                "F0 pitch method (rmvpe, fcpe, crepe, swift)", "rmvpe"
+                "F0 pitch method (rmvpe, fcpe, crepe, swift, hspe, hspe-fast)", "rmvpe"
             )
             rate = float(prompt_with_default("Index rate (0..1)", "0.75"))
             os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -236,7 +236,7 @@ def interactive_mode():
             idx = prompt_with_default("Index (.index) path (optional)", "")
             pitch = int(prompt_with_default("Pitch shift (semitones, -24..24)", "0"))
             f0_m = prompt_with_default(
-                "F0 pitch method (rmvpe, fcpe, crepe, swift)", "rmvpe"
+                "F0 pitch method (rmvpe, fcpe, crepe, swift, hspe, hspe-fast)", "rmvpe"
             )
             os.makedirs(out_f, exist_ok=True)
             print("\nStarting batch voice conversion...")
@@ -354,7 +354,7 @@ def interactive_mode():
                     prompt_with_default("Sample rate (40000, 48000, 32000)", "40000")
                 )
                 f0_m = prompt_with_default(
-                    "F0 method (rmvpe, fcpe, crepe, swift)", "rmvpe"
+                    "F0 method (rmvpe, fcpe, crepe, swift, hspe, hspe-fast)", "rmvpe"
                 )
                 print(run_extract_script(m_name, f0_m, 2, 0, sr, "contentvec"))
             elif sub == "c":
@@ -413,7 +413,7 @@ def interactive_mode():
                     from backend.lib.tools.f0_curve import extract_f0_curve
 
                     method = prompt_with_default(
-                        "Method (rmvpe, fcpe, crepe, swift)", "rmvpe"
+                        "Method (rmvpe, fcpe, crepe, swift, hspe, hspe-fast)", "rmvpe"
                     )
                     img = prompt_with_default(
                         "Output plot image path",
@@ -624,7 +624,7 @@ def analyze_alias(**kwargs):
 @click.option("--input-path", required=True, help="Path to input audio file.")
 @click.option(
     "--method",
-    type=click.Choice(["crepe", "fcpe", "rmvpe", "swift"]),
+    type=click.Choice(["crepe", "fcpe", "rmvpe", "swift", "hspe", "hspe-fast"]),
     default="rmvpe",
     help="Pitch extraction method.",
 )

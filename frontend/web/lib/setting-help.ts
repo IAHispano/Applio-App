@@ -113,6 +113,8 @@ export const SETTING_HELP = {
   uploadName:
     "Name the destination folder for these uploaded files so you can find them in training settings.",
   rmvpe: "Neural pitch detection for speech and singing; suitable as a starting point for voice conversion.",
+  hspe: "Harmonic-Spectral Pitch Estimation (100 Hz ONNX); high noise and reverb robustness with calibrated confidence.",
+  hspeFast: "Causal low-latency HSPE-Fast (40 ms lookahead, 100 Hz ONNX) optimized for fast CPU and live voice conversion.",
   fcpe: "A lightweight neural pitch detector; compare its pitch stability and processing time with RMVPE.",
   swift: "An alternative pitch detector. Compare its results when another method misses notes.",
   architecture:
@@ -130,6 +132,9 @@ export const SETTING_HELP = {
 
 export const PITCH_METHOD_HELP: Record<string, string> = {
   rmvpe: SETTING_HELP.rmvpe,
+  hspe: SETTING_HELP.hspe,
+  "hspe-fast": SETTING_HELP.hspeFast,
+  hspe_fast: SETTING_HELP.hspeFast,
   fcpe: SETTING_HELP.fcpe,
   swift: SETTING_HELP.swift,
 };

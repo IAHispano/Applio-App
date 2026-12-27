@@ -142,7 +142,8 @@ pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
     };
     let f0_raw = string(params, "f0Method").to_ascii_lowercase();
     let f0 = match f0_raw.as_str() {
-        "rmvpe" | "rmvpe_high" | "swiftf0" | "hybrid" => f0_raw,
+        "rmvpe" | "rmvpe_high" | "swiftf0" | "hybrid" | "hspe" | "hspe_fast" => f0_raw,
+        "hspe-fast" => "hspe_fast".into(),
         "swift" => "swiftf0".into(),
         _ => "rmvpe".into(),
     };
@@ -179,7 +180,7 @@ pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
         "--embedder-label".into(),
         chosen_label,
         "--f0-method".into(),
-        f0,
+        f0.clone(),
         "--gpu".into(),
         gpu,
         "--workers".into(),
@@ -216,6 +217,25 @@ pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
                 candidate.to_string_lossy().into_owned(),
             ]);
             break;
+        }
+    }
+    if f0 == "hspe" || f0 == "hspe_fast" {
+        let filename = if f0 == "hspe_fast" {
+            "hspe_fast.onnx"
+        } else {
+            "hspe_offline.onnx"
+        };
+        for candidate in [
+            data.join("models/predictors").join(filename),
+            data.join("rvc/models/predictors").join(filename),
+        ] {
+            if candidate.is_file() {
+                args.extend([
+                    "--hspe-path".into(),
+                    candidate.to_string_lossy().into_owned(),
+                ]);
+                break;
+            }
         }
     }
     args

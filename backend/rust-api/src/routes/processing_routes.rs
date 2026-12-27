@@ -633,7 +633,7 @@ async fn extra_audio(engine: Arc<NativeEngine>, request: Request, f0: bool) -> A
         (f0 && input.file("audio").is_some()).then(|| engine.runtime.repo_relative(&audio));
     let method = input.body.get("method").cloned().unwrap_or(json!("rmvpe"));
     if f0
-        && !["crepe", "fcpe", "rmvpe", "swift"]
+        && !["crepe", "fcpe", "rmvpe", "swift", "hspe", "hspe-fast"]
             .iter()
             .any(|s| method.as_str() == Some(s))
     {

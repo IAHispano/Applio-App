@@ -89,7 +89,9 @@
         "crepe",
         "rmvpe",
         "fcpe",
-        "swift"
+        "swift",
+        "hspe",
+        "hspe-fast"
       ]
     },
     {
