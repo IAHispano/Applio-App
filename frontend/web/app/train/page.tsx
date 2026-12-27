@@ -85,7 +85,7 @@ export default function TrainPage() {
       setEmbedder("spin-v2");
       setNormalizationMode("active_rms");
       setChunk(6.0);
-      if (!["rmvpe", "rmvpe_high", "swiftf0", "hybrid"].includes(f0Method)) {
+      if (!["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"].includes(f0Method)) {
         setF0Method("rmvpe");
       }
     } else {
@@ -94,7 +94,7 @@ export default function TrainPage() {
       setEmbedder("contentvec");
       setNormalizationMode("none");
       setChunk(3.0);
-      if (!["rmvpe", "fcpe", "swift", "crepe"].includes(f0Method)) {
+      if (!["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"].includes(f0Method)) {
         setF0Method("rmvpe");
       }
     }

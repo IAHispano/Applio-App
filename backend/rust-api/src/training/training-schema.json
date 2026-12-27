@@ -43,7 +43,10 @@
         "fcpe",
         "swift",
         "swiftf0",
-        "hybrid"
+        "hybrid",
+        "hspe",
+        "hspe-fast",
+        "hspe_fast"
       ]
     },
     {
@@ -136,7 +139,9 @@
         "crepe",
         "rmvpe",
         "fcpe",
-        "swift"
+        "swift",
+        "hspe",
+        "hspe-fast"
       ]
     },
     {
@@ -428,7 +433,10 @@
         "fcpe",
         "swift",
         "swiftf0",
-        "hybrid"
+        "hybrid",
+        "hspe",
+        "hspe-fast",
+        "hspe_fast"
       ]
     },
     {
