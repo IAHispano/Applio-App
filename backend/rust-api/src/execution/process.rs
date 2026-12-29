@@ -3,6 +3,11 @@
 //! running or releases its GPU lease before termination has been requested.
 use anyhow::{bail, Context, Result};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
+#[cfg(target_os = "linux")]
+use std::{
+    ffi::OsStr,
+    path::{Component, Path},
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, Command},
@@ -109,6 +114,31 @@ impl ManagedProcess {
             .kill_on_drop(true);
         for key in &spec.env_remove {
             command.env_remove(key);
+        }
+        // An AppImage sets LD_LIBRARY_PATH to $APPDIR/usr/lib for its bundled
+        // WebKitGTK/GStreamer stack. External tools (ffmpeg, python, git,
+        // cloudflared) must not load those bundled shared libraries ahead of
+        // the host's own libs; strip AppDir entries unless the spec already
+        // configured LD_LIBRARY_PATH explicitly.
+        #[cfg(target_os = "linux")]
+        {
+            let key = OsStr::new("LD_LIBRARY_PATH");
+            let explicit =
+                spec.env.contains_key(key) || spec.env_remove.iter().any(|entry| entry == key);
+            if !explicit {
+                if let Some(appdir) = std::env::var_os("APPDIR").filter(|value| !value.is_empty()) {
+                    if let Some(ld_library_path) = std::env::var_os(key) {
+                        match clean_appimage_library_path(Path::new(&appdir), &ld_library_path)? {
+                            Some(cleaned) => {
+                                command.env(key, cleaned);
+                            }
+                            None => {
+                                command.env_remove(key);
+                            }
+                        }
+                    }
+                }
+            }
         }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
@@ -598,3 +628,127 @@ pub fn signal_process(pid: u32, force: bool) {
 }
 #[cfg(not(unix))]
 pub fn signal_process(_pid: u32, _force: bool) {}
+
+#[cfg(target_os = "linux")]
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir) => {}
+                _ => normalized.push(component.as_os_str()),
+            },
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+#[cfg(target_os = "linux")]
+fn valid_appdir(path: &Path) -> Option<PathBuf> {
+    let normalized = normalize_lexical(path);
+    normalized
+        .components()
+        .any(|component| matches!(component, Component::Normal(_)))
+        .then_some(normalized)
+}
+
+/// Remove entries rooted inside an AppImage's `APPDIR` (and empty components
+/// left by AppRun's `$APPDIR/usr/lib:$LD_LIBRARY_PATH` concatenation) while
+/// preserving any non-AppDir paths the user configured before launch.
+#[cfg(target_os = "linux")]
+pub(crate) fn strip_appdir_paths(appdir: &Path, value: &OsStr) -> Vec<PathBuf> {
+    let Some(normalized_appdir) = valid_appdir(appdir) else {
+        return std::env::split_paths(value).collect();
+    };
+    let canonical_appdir = std::fs::canonicalize(appdir)
+        .ok()
+        .filter(|path| path.components().any(|c| matches!(c, Component::Normal(_))));
+    std::env::split_paths(value)
+        .filter(|entry| {
+            if entry.as_os_str().is_empty() {
+                return false;
+            }
+            if normalize_lexical(entry).starts_with(&normalized_appdir) {
+                return false;
+            }
+            if let Some(canonical_appdir) = canonical_appdir.as_deref() {
+                if std::fs::canonicalize(entry)
+                    .ok()
+                    .is_some_and(|canonical| canonical.starts_with(canonical_appdir))
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn clean_appimage_library_path(
+    appdir: &Path,
+    value: &OsStr,
+) -> Result<Option<OsString>> {
+    let kept = strip_appdir_paths(appdir, value);
+    if kept.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(std::env::join_paths(kept)?))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod appimage_env_tests {
+    use super::*;
+
+    #[test]
+    fn clean_appimage_library_path_strips_appdir_and_preserves_host_entries() {
+        let appdir = Path::new("/tmp/.mount_ApplioAbCdEf");
+        assert_eq!(
+            clean_appimage_library_path(
+                appdir,
+                OsStr::new("/tmp/.mount_ApplioAbCdEf/usr/lib:/tmp/.mount_ApplioAbCdEf/usr/lib/x86_64-linux-gnu:"),
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            clean_appimage_library_path(
+                appdir,
+                OsStr::new("/tmp/.mount_ApplioAbCdEf/usr/bin/../lib:/usr/local/cuda/lib64:/tmp/.mount_ApplioAbCdEf2/usr/lib:/opt/rocm/lib"),
+            )
+            .unwrap(),
+            Some(OsString::from(
+                "/usr/local/cuda/lib64:/tmp/.mount_ApplioAbCdEf2/usr/lib:/opt/rocm/lib"
+            ))
+        );
+        assert_eq!(
+            clean_appimage_library_path(Path::new("/"), OsStr::new("/usr/local/cuda/lib64"))
+                .unwrap(),
+            Some(OsString::from("/usr/local/cuda/lib64"))
+        );
+    }
+
+    #[test]
+    fn clean_appimage_library_path_follows_symlinks_into_appdir() {
+        let root = tempfile::tempdir().unwrap();
+        let real_appdir = root.path().join("mount_real");
+        let bundled_lib = real_appdir.join("usr/lib");
+        let host_lib = root.path().join("host/lib");
+        std::fs::create_dir_all(&bundled_lib).unwrap();
+        std::fs::create_dir_all(&host_lib).unwrap();
+        let symlink_appdir = root.path().join("mount_link");
+        std::os::unix::fs::symlink(&real_appdir, &symlink_appdir).unwrap();
+
+        let value = std::env::join_paths([bundled_lib, host_lib.clone()]).unwrap();
+        assert_eq!(
+            clean_appimage_library_path(&symlink_appdir, &value).unwrap(),
+            Some(host_lib.into_os_string())
+        );
+    }
+}

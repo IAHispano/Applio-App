@@ -305,8 +305,20 @@ impl EngineRuntime {
                 spec.env.insert("HSVC_PRECISION".into(), precision.into());
             }
         }
+        #[cfg(target_os = "linux")]
+        let appdir = self
+            .env("APPDIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
         let mut python_path = vec![self.code.clone(), self.backend.clone()];
         if let Some(existing) = std::env::var_os("PYTHONPATH") {
+            #[cfg(target_os = "linux")]
+            if let Some(appdir) = appdir.as_deref() {
+                python_path.extend(crate::process::strip_appdir_paths(appdir, &existing));
+            } else {
+                python_path.extend(std::env::split_paths(&existing));
+            }
+            #[cfg(not(target_os = "linux"))]
             python_path.extend(std::env::split_paths(&existing));
         }
         spec.env
@@ -369,6 +381,25 @@ impl EngineRuntime {
                 .filter(|(key, _)| *key != "PATH")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
+        // AppRun exports LD_LIBRARY_PATH=$APPDIR/usr/lib:... for the bundled
+        // desktop runtime (WebKitGTK/GStreamer). Host binaries such as ffmpeg
+        // and external Python environments break when forced to load bundled
+        // libraries (e.g., mismatched libva vs host libva-x11). Strip AppDir
+        // entries while preserving any user-configured LD_LIBRARY_PATH entries.
+        #[cfg(target_os = "linux")]
+        if let Some(appdir) = appdir.as_deref() {
+            if let Some(ld_library_path) = self.env("LD_LIBRARY_PATH") {
+                match crate::process::clean_appimage_library_path(appdir, &ld_library_path)? {
+                    Some(cleaned) => {
+                        spec.env.insert("LD_LIBRARY_PATH".into(), cleaned);
+                    }
+                    None => {
+                        spec.env.remove(OsStr::new("LD_LIBRARY_PATH"));
+                        spec.env_remove.push("LD_LIBRARY_PATH".into());
+                    }
+                }
+            }
+        }
         crate::gpu_runtime::apply_to_command(self, &mut spec)?;
         // Metadata inspection upstream retries with unrestricted pickle loading.
         // Enforce safe loading in workers, CLI fallbacks and their subprocesses,
@@ -580,5 +611,86 @@ mod tests {
             hsvc_cmd.env.get(OsStr::new("HSVC_PRECISION")),
             Some(&OsString::from("fp32"))
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn python_command_strips_appimage_ld_library_path_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = root.path().join("backend/applio/backend/configs");
+        std::fs::create_dir_all(&backend).unwrap();
+        std::fs::write(backend.join("config.py"), "").unwrap();
+        std::fs::create_dir_all(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join("assets/config_template.json"), "{}").unwrap();
+        let config = ApiConfig {
+            code_root: root.path().into(),
+            data_root: root.path().join("data"),
+            config_dir: root.path().join("config"),
+        };
+        let appdir = "/tmp/.mount_ApplioTest123";
+        let token = tokio_util::sync::CancellationToken::new();
+
+        // AppImage-only LD_LIBRARY_PATH (with trailing colon from AppRun) is removed completely.
+        let mut appimage_only = crate::app_runtime::Environment::new();
+        appimage_only.insert("APPDIR".into(), appdir.into());
+        appimage_only.insert(
+            "LD_LIBRARY_PATH".into(),
+            format!("{appdir}/usr/lib:{appdir}/usr/lib/x86_64-linux-gnu:").into(),
+        );
+        let runtime =
+            EngineRuntime::with_environment(&config, Some("python".into()), appimage_only).unwrap();
+        let mut spec = runtime.python_command(Vec::<String>::new()).unwrap();
+        assert!(!spec.env.contains_key(OsStr::new("LD_LIBRARY_PATH")));
+        assert!(spec.env_remove.contains(&OsString::from("LD_LIBRARY_PATH")));
+        spec.program = PathBuf::from("sh");
+        spec.args = vec![
+            "-c".into(),
+            r#"printf '%s' "${LD_LIBRARY_PATH-<unset>}""#.into(),
+        ];
+        let output = crate::process::ManagedProcess::run(&spec, &token, |_, _| {})
+            .await
+            .unwrap();
+        assert!(output.success);
+        assert_eq!(output.stdout.trim(), "<unset>");
+
+        // Pre-existing user entries in LD_LIBRARY_PATH are preserved after stripping AppDir.
+        let mut mixed = crate::app_runtime::Environment::new();
+        mixed.insert("APPDIR".into(), appdir.into());
+        mixed.insert(
+            "LD_LIBRARY_PATH".into(),
+            format!("{appdir}/usr/lib:/usr/local/cuda/lib64:{appdir}/usr/lib/x86_64-linux-gnu:/opt/rocm/lib")
+                .into(),
+        );
+        let runtime =
+            EngineRuntime::with_environment(&config, Some("python".into()), mixed).unwrap();
+        let mut spec = runtime.python_command(Vec::<String>::new()).unwrap();
+        assert_eq!(
+            spec.env.get(OsStr::new("LD_LIBRARY_PATH")),
+            Some(&OsString::from("/usr/local/cuda/lib64:/opt/rocm/lib"))
+        );
+        assert!(!spec.env_remove.contains(&OsString::from("LD_LIBRARY_PATH")));
+        spec.program = PathBuf::from("sh");
+        spec.args = vec![
+            "-c".into(),
+            r#"printf '%s' "${LD_LIBRARY_PATH-<unset>}""#.into(),
+        ];
+        let output = crate::process::ManagedProcess::run(&spec, &token, |_, _| {})
+            .await
+            .unwrap();
+        assert!(output.success);
+        assert_eq!(output.stdout.trim(), "/usr/local/cuda/lib64:/opt/rocm/lib");
+
+        // Outside an AppImage (no APPDIR), LD_LIBRARY_PATH is untouched.
+        let mut host_only = crate::app_runtime::Environment::new();
+        host_only.insert("APPDIR".into(), "".into());
+        host_only.insert("LD_LIBRARY_PATH".into(), "/usr/local/cuda/lib64".into());
+        let runtime =
+            EngineRuntime::with_environment(&config, Some("python".into()), host_only).unwrap();
+        let spec = runtime.python_command(Vec::<String>::new()).unwrap();
+        assert_eq!(
+            spec.env.get(OsStr::new("LD_LIBRARY_PATH")),
+            Some(&OsString::from("/usr/local/cuda/lib64"))
+        );
+        assert!(!spec.env_remove.contains(&OsString::from("LD_LIBRARY_PATH")));
     }
 }
