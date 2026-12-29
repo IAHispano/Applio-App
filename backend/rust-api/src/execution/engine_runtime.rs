@@ -575,9 +575,7 @@ mod tests {
             .config
             .update(serde_json::json!({"precision": "fp32"}))
             .unwrap();
-        let hsvc_cmd = runtime
-            .python_command(["-m", "hsvc.cli", "train"])
-            .unwrap();
+        let hsvc_cmd = runtime.python_command(["-m", "hsvc.cli", "train"]).unwrap();
         assert_eq!(
             hsvc_cmd.env.get(OsStr::new("HSVC_PRECISION")),
             Some(&OsString::from("fp32"))
