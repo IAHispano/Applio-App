@@ -943,15 +943,35 @@ async fn run(
     let mut output = None;
     let mut index_path = None;
     if kind == "train" || pipeline {
+        let configured_precision = engine
+            .runtime
+            .config
+            .load()
+            .ok()
+            .and_then(|cfg| cfg["precision"].as_str().map(str::to_owned))
+            .filter(|v| ["fp32", "fp16", "bf16"].contains(&v.as_str()))
+            .unwrap_or_else(|| "auto".into());
         if pipeline {
             engine.jobs.log(
                 &job.id,
                 &format!(
-                    ">>> {} Training {} Model ({} epochs, batch size {})...",
+                    ">>> {} Training {} Model ({} epochs, batch size {}, precision: {})...",
                     if is_hsvc { "[2/2]" } else { "[3/4]" },
                     if is_hsvc { "HSVC" } else { "RVC" },
                     p["totalEpoch"],
-                    p["batchSize"]
+                    p["batchSize"],
+                    configured_precision,
+                ),
+            );
+        } else {
+            engine.jobs.log(
+                &job.id,
+                &format!(
+                    ">>> Training {} Model ({} epochs, batch size {}, precision: {})...",
+                    if is_hsvc { "HSVC" } else { "RVC" },
+                    p["totalEpoch"],
+                    p["batchSize"],
+                    configured_precision,
                 ),
             );
         }

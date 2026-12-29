@@ -297,6 +297,14 @@ impl EngineRuntime {
         ] {
             spec.env.insert(key.into(), value.to_owned());
         }
+        if let Ok(cfg) = self.config.load() {
+            if let Some(precision) = cfg["precision"]
+                .as_str()
+                .filter(|v| ["fp32", "fp16", "bf16"].contains(v))
+            {
+                spec.env.insert("HSVC_PRECISION".into(), precision.into());
+            }
+        }
         let mut python_path = vec![self.code.clone(), self.backend.clone()];
         if let Some(existing) = std::env::var_os("PYTHONPATH") {
             python_path.extend(std::env::split_paths(&existing));
@@ -561,6 +569,18 @@ mod tests {
                 .env
                 .get(OsStr::new("TORCH_FORCE_WEIGHTS_ONLY_LOAD")),
             Some(&OsString::from("0"))
+        );
+
+        runtime
+            .config
+            .update(serde_json::json!({"precision": "fp32"}))
+            .unwrap();
+        let hsvc_cmd = runtime
+            .python_command(["-m", "hsvc.cli", "train"])
+            .unwrap();
+        assert_eq!(
+            hsvc_cmd.env.get(OsStr::new("HSVC_PRECISION")),
+            Some(&OsString::from("fp32"))
         );
     }
 }
