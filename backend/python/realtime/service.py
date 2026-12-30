@@ -208,7 +208,7 @@ def _install_adapters():
     setup_f0 = _cached(
         pipeline.Realtime_Pipeline.setup_f0,
         _RecentCache(2),
-        lambda self, f0_method="hspe-fast": (
+        lambda self, f0_method="swift": (
             str(f0_method),
             str(self.device),
             int(self.sample_rate),

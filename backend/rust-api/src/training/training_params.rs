@@ -145,7 +145,7 @@ pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
         "rmvpe" | "rmvpe_high" | "swiftf0" | "hybrid" | "hspe" | "hspe_fast" => f0_raw,
         "hspe-fast" => "hspe_fast".into(),
         "swift" => "swiftf0".into(),
-        _ => "hspe".into(),
+        _ => "rmvpe".into(),
     };
     let sr_raw = string(params, "sampleRate");
     let sr = if sr_raw.trim().is_empty() || sr_raw.eq_ignore_ascii_case("auto") {

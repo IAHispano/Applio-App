@@ -13,7 +13,7 @@ export const CONVERSION_DEFAULTS: ConversionParameterValues = {
   indexRate: 0.75,
   volumeEnvelope: 1,
   protect: 0.5,
-  f0Method: "hspe",
+  f0Method: "rmvpe",
   inferenceEngine: "torch",
   onnxPrecision: "auto",
   embedderModel: "contentvec",
@@ -34,9 +34,13 @@ export const CONVERSION_DEFAULTS: ConversionParameterValues = {
 
 /** Keep retired options from old presets and session drafts out of requests. */
 export function conversionOverrides(values: object | undefined): Partial<ConversionParameterValues> {
-  return Object.fromEntries(
+  const overrides = Object.fromEntries(
     Object.entries(values ?? {}).filter(([name]) => Object.hasOwn(CONVERSION_DEFAULTS, name)),
   ) as Partial<ConversionParameterValues>;
+  if (overrides.f0Method === "hspe" || overrides.f0Method === "hspe-fast") {
+    overrides.f0Method = CONVERSION_DEFAULTS.f0Method;
+  }
+  return overrides;
 }
 
 export function useConversionParameters(model = "", workspace = "conversion") {

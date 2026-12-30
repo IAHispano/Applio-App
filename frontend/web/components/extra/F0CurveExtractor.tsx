@@ -16,7 +16,7 @@ interface F0CurveExtractorProps {
   fallbackPath?: string;
 }
 
-type MethodType = "rmvpe" | "fcpe" | "crepe" | "swift" | "hspe" | "hspe-fast";
+type MethodType = "rmvpe" | "fcpe" | "crepe" | "swift";
 interface AcceptedExtraction {
   jobId: string;
   uploadedInputPath?: string;
@@ -24,7 +24,7 @@ interface AcceptedExtraction {
 
 export default function F0CurveExtractor({ file, fallbackPath }: F0CurveExtractorProps) {
   const { t } = useI18n();
-  const [method, setMethod] = useWorkspaceState<MethodType>("F0CurveExtractor:extra:method", "hspe");
+  const [method, setMethod] = useWorkspaceState<MethodType>("F0CurveExtractor:extra:method", "rmvpe");
   const [jobId, setJobId] = useWorkspaceState<string | null>("F0CurveExtractor:extra:jobId", null);
   const [localError, setLocalError] = useWorkspaceState("F0CurveExtractor:extra:localError", "");
   const { job, error: jobError, setError: setJobError } = useJob(jobId);
@@ -166,8 +166,6 @@ export default function F0CurveExtractor({ file, fallbackPath }: F0CurveExtracto
             value={method}
             options={[
               { value: "rmvpe", label: "RMVPE" },
-              { value: "hspe", label: "HSPE" },
-              { value: "hspe-fast", label: "HSPE-Fast" },
               { value: "fcpe", label: "FCPE" },
               { value: "swift", label: "SWIFT" },
               { value: "crepe", label: "CREPE" },

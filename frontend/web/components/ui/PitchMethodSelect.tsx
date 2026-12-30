@@ -6,10 +6,10 @@ import { SETTING_HELP } from "@/lib/setting-help";
 import CustomSelect from "./CustomSelect";
 
 /** Pitch extraction algorithms (mirrors the backend F0_METHODS validation). */
-export const F0_METHODS = ["auto", "rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"];
+export const F0_METHODS = ["auto", "rmvpe", "fcpe", "swift", "crepe"];
 
 /** Explicit pitch extractors supported by the realtime streaming pipeline. */
-export const REALTIME_F0_METHODS: string[] = ["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"];
+export const REALTIME_F0_METHODS: string[] = ["rmvpe", "fcpe", "swift", "crepe"];
 
 /** Speaker embedding models (mirrors the backend EMBEDDER_MODELS validation). */
 export const EMBEDDER_MODELS = [

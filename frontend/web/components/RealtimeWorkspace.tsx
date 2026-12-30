@@ -63,7 +63,7 @@ const REALTIME_PRESET_DEFAULTS = {
   formant_qfrency: 1,
   formant_timbre: 1,
   sid: 0,
-  f0_method: "hspe-fast",
+  f0_method: "swift",
   embedder_model: "contentvec",
   embedder_model_custom: "",
 };
@@ -99,7 +99,7 @@ export default function RealtimeWorkspace({ active = true }: { active?: boolean 
   const [protect, setProtect] = useState(0.5);
   const [volumeEnvelope, setVolumeEnvelope] = useState(1);
   const [sid, setSid] = useState(0);
-  const [f0Method, setF0Method] = useState("hspe-fast");
+  const [f0Method, setF0Method] = useState("swift");
   const [embedder, setEmbedder] = useState("contentvec");
   const [embedderCustom, setEmbedderCustom] = useState("");
   const [autotune, setAutotune] = useState(false);
@@ -314,8 +314,8 @@ export default function RealtimeWorkspace({ active = true }: { active?: boolean 
     setFormantQfrency(num(values.formant_qfrency, 0, 16, 1));
     setFormantTimbre(num(values.formant_timbre, 0.1, 16, 1));
     setSid(num(values.sid, 0, 63, 0));
-    const method = str(values.f0_method, "hspe-fast");
-    setF0Method(REALTIME_F0_METHODS.includes(method) ? method : "hspe-fast");
+    const method = str(values.f0_method, "swift");
+    setF0Method(REALTIME_F0_METHODS.includes(method) ? method : "swift");
     const embedder = str(values.embedder_model, "contentvec");
     setEmbedder(EMBEDDER_MODELS.includes(embedder) ? embedder : "contentvec");
     setEmbedderCustom(str(values.embedder_model_custom));

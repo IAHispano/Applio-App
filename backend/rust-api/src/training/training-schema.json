@@ -34,7 +34,7 @@
     },
     {
       "name": "f0Method",
-      "default": "hspe",
+      "default": "rmvpe",
       "type": "enum",
       "values": [
         "crepe",
@@ -133,7 +133,7 @@
     },
     {
       "name": "f0Method",
-      "default": "hspe",
+      "default": "rmvpe",
       "type": "enum",
       "values": [
         "crepe",
@@ -424,7 +424,7 @@
     },
     {
       "name": "f0Method",
-      "default": "hspe",
+      "default": "rmvpe",
       "type": "enum",
       "values": [
         "crepe",

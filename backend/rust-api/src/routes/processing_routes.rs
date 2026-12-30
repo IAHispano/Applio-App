@@ -631,7 +631,7 @@ async fn extra_audio(engine: Arc<NativeEngine>, request: Request, f0: bool) -> A
     let audio = input_audio(&engine, &input)?;
     let uploaded_path =
         (f0 && input.file("audio").is_some()).then(|| engine.runtime.repo_relative(&audio));
-    let method = input.body.get("method").cloned().unwrap_or(json!("hspe"));
+    let method = input.body.get("method").cloned().unwrap_or(json!("rmvpe"));
     if f0
         && !["crepe", "fcpe", "rmvpe", "swift", "hspe", "hspe-fast"]
             .iter()

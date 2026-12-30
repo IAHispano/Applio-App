@@ -168,7 +168,7 @@ export default function PreprocessModal({ controls }: { controls: PreprocessModa
                   className="w-full mt-1"
                   description={t(SETTING_HELP.pitchMethod)}
                 >
-                  {["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"].map((s) => (
+                  {["rmvpe", "rmvpe_high", "swiftf0", "hybrid"].map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
