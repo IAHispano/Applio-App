@@ -14,18 +14,23 @@ concurrency:
 
 jobs:
   build:
-    name: Build (${{ matrix.os }})
+    name: Build (${{ matrix.id }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
+            id: win
             bundles: nsis
-          - os: macos-latest
-            bundles: dmg,app
           - os: macos-15-intel
+            id: mac-arm64
+            bundles: dmg,app
+            rust-target: aarch64-apple-darwin
+          - os: macos-15-intel
+            id: mac-x64
             bundles: dmg,app
           - os: ubuntu-24.04
+            id: linux
             bundles: appimage,deb
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -46,7 +51,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+          targets: ${{ matrix.rust-target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.id }}
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
@@ -62,7 +70,7 @@ jobs:
       - name: Build installers and exported interface
         # Exercise release-mode packaging without publishing or using signing secrets.
         working-directory: frontend/desktop
-        run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
+        run: pnpm exec tauri build --bundles ${{ matrix.bundles }} ${{ matrix.rust-target && format('--target {0}', matrix.rust-target) || '' }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
       - name: Verify AppImage media bundle
@@ -79,7 +87,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          image=$(find target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)
+          image=$(find target -path '*/release/bundle/dmg/*.dmg' -print -quit)
           test -n "$image"
           mountpoint="$RUNNER_TEMP/applio-dmg"
           mkdir -p "$mountpoint"
@@ -91,15 +99,17 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$entitlements")" = true
           executable=$(find "$mountpoint/Applio.app/Contents/MacOS" -type f -perm +111 -print -quit)
           test -n "$executable" && echo "macOS executable: $executable"
+          expected_arch=$([ "${{ matrix.id }}" = "mac-arm64" ] && echo "arm64" || echo "x86_64")
+          lipo -archs "$executable" | grep -qw "$expected_arch"
       - name: Upload installers for platform acceptance tests
         uses: actions/upload-artifact@v5
         with:
-          name: validation-${{ matrix.os }}
+          name: validation-${{ matrix.id }}
           path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/dmg/*.dmg
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/deb/*.deb
+            target/**/release/bundle/nsis/*.exe
+            target/**/release/bundle/dmg/*.dmg
+            target/**/release/bundle/appimage/*.AppImage
+            target/**/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

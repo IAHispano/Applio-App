@@ -124,22 +124,28 @@ if (process.argv.includes("--check-appimage-media")) {
       fs.writeFileSync(path.join(directory, name), `${JSON.stringify(feed, null, 2)}\n`);
   } else throw new Error("No signed artifacts for this version; refusing to generate an update feed.");
 } else {
-  const source = path.resolve("target/release/bundle");
+  const target = process.env.APPLIO_CARGO_TARGET?.trim();
+  const source = path.resolve("target", ...(target ? [target] : []), "release/bundle");
   const destination = path.resolve("frontend/desktop/dist-installers");
   fs.mkdirSync(destination, { recursive: true });
   const version = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+  const macArch = target?.startsWith("aarch64-")
+    ? "arm64"
+    : target?.startsWith("x86_64-")
+      ? "x64"
+      : process.arch;
   function walk(directory) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
       if (entry.isDirectory() && entry.name.endsWith(".app") && process.platform === "darwin") {
-        const zip = path.join(destination, `Applio-${version}-macOS-${process.arch}.zip`);
+        const zip = path.join(destination, `Applio-${version}-macOS-${macArch}.zip`);
         execFileSync("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", file, zip]);
         console.log(`Collected ${path.basename(zip)}`);
       } else if (entry.isDirectory() && !entry.name.endsWith(".app")) walk(file);
       else if (entry.isFile() && /\.(exe|dmg|AppImage|deb|app\.tar\.gz)(\.sig)?$/.test(entry.name)) {
         if (!/\.app\.tar\.gz(\.sig)?$/.test(entry.name) && !hasVersion(entry.name, version)) continue;
         const name = /\.app\.tar\.gz(\.sig)?$/.test(entry.name)
-          ? `Applio-${version}-macOS-${process.arch}.app.tar.gz${entry.name.endsWith(".sig") ? ".sig" : ""}`
+          ? `Applio-${version}-macOS-${macArch}.app.tar.gz${entry.name.endsWith(".sig") ? ".sig" : ""}`
           : entry.name;
         fs.copyFileSync(file, path.join(destination, name));
         console.log(`Collected ${name}`);

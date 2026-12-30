@@ -79,9 +79,10 @@ jobs:
           - os: windows-latest
             id: win
             build-command: pnpm build:win
-          - os: macos-latest
+          - os: macos-15-intel
             id: mac-arm64
             build-command: pnpm build:mac
+            rust-target: aarch64-apple-darwin
           - os: macos-15-intel
             id: mac-x64
             build-command: pnpm build:mac
@@ -111,9 +112,13 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.id }}
 
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
@@ -150,6 +155,7 @@ jobs:
         run: ${{ matrix.build-command }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          APPLIO_CARGO_TARGET: ${{ matrix.rust-target }}
           APPLIO_UPDATER_PUBLIC_KEY: ${{ secrets.APPLIO_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -160,6 +166,8 @@ jobs:
 
       - name: Collect Tauri installers
         run: node scripts/collect-tauri-artifacts.mjs
+        env:
+          APPLIO_CARGO_TARGET: ${{ matrix.rust-target }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v5
@@ -167,7 +175,7 @@ jobs:
           name: build-${{ matrix.id }}
           path: frontend/desktop/dist-installers/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
 
   publish:

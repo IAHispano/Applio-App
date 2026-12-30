@@ -9,6 +9,10 @@ Object.assign(process.env, rustEnvironment());
 const require = createRequire(import.meta.url);
 const cli = require("@tauri-apps/cli/main");
 const args = ["build", ...process.argv.slice(2)];
+const target = process.env.APPLIO_CARGO_TARGET?.trim();
+if (target && !args.includes("--target") && !args.includes("-t")) {
+  args.push("--target", target);
+}
 // Local keys stay outside the repository; CI must provide its signing secret.
 const localKey =
   process.env.APPLIO_SIGNING_KEY_FILE || path.join(os.homedir(), ".applio-signing/updater.key");

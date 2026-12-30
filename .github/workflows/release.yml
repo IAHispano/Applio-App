@@ -110,9 +110,10 @@ jobs:
           - os: windows-latest
             id: win
             build-command: pnpm build:win
-          - os: macos-latest
+          - os: macos-15-intel
             id: mac-arm64
             build-command: pnpm build:mac
+            rust-target: aarch64-apple-darwin
           - os: macos-15-intel
             id: mac-x64
             build-command: pnpm build:mac
@@ -142,9 +143,13 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.id }}
 
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
@@ -178,6 +183,7 @@ jobs:
         run: ${{ matrix.build-command }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          APPLIO_CARGO_TARGET: ${{ matrix.rust-target }}
           APPLIO_UPDATER_PUBLIC_KEY: ${{ secrets.APPLIO_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -188,6 +194,8 @@ jobs:
 
       - name: Collect Tauri installers
         run: node scripts/collect-tauri-artifacts.mjs
+        env:
+          APPLIO_CARGO_TARGET: ${{ matrix.rust-target }}
 
       - name: Verify distributed macOS bundles
         if: runner.os == 'macOS'
@@ -215,6 +223,9 @@ jobs:
             entitlements="$check_dir/applio-entitlements.plist"
             codesign -d --entitlements - --xml "$bundle/Applio.app" > "$entitlements"
             test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$entitlements")" = true
+            executable=$(find "$bundle/Applio.app/Contents/MacOS" -type f -perm +111 -print -quit)
+            expected_arch=$([ "${{ matrix.id }}" = "mac-arm64" ] && echo "arm64" || echo "x86_64")
+            lipo -archs "$executable" | grep -qw "$expected_arch"
           done
 
       - name: Upload build artifacts
@@ -226,7 +237,7 @@ jobs:
           name: build-${{ matrix.id }}
           path: frontend/desktop/dist-installers/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
 
   release:
