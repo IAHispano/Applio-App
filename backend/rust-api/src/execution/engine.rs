@@ -496,6 +496,7 @@ if sys.version_info[:2] not in ((3, 11), (3, 12)):
 # Existing installations must repair their dependencies after the TTS/HSVC upgrade.
 from edge_tts.drm import generate_sec_ms_gec_v2
 import torch, uvicorn, librosa, hsvc
+from hsvc.audio import compute_broadband_noise_prob
 version = getattr(torch, '__version__', '')
 legacy = broken = False
 gpu = ''
