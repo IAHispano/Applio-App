@@ -221,9 +221,9 @@ pub fn hsvc_prepare(params: &Value, logs: &Path, data: &Path) -> Vec<String> {
     }
     if f0 == "hspe" || f0 == "hspe_fast" {
         let filename = if f0 == "hspe_fast" {
-            "hspe_fast_v2.0.0.onnx"
+            "hspe_fast_v2.1.0.onnx"
         } else {
-            "hspe_offline_v2.0.0.onnx"
+            "hspe_offline_v2.1.0.onnx"
         };
         for candidate in [
             data.join("models/predictors").join(filename),

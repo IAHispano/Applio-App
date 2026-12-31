@@ -496,6 +496,9 @@ if sys.version_info[:2] not in ((3, 11), (3, 12)):
 # Existing installations must repair their dependencies after the TTS/HSVC upgrade.
 from edge_tts.drm import generate_sec_ms_gec_v2
 import torch, uvicorn, librosa, hsvc
+from packaging.version import Version
+if Version(hsvc.__version__) < Version("5.2.6"):
+    raise RuntimeError('HSPE v2.1 requires HSVC 5.2.6 or newer. Run Install/Repair.')
 from hsvc.audio import compute_broadband_noise_prob
 from hsvc.vocoder.losses import lecam_discriminator_reg
 version = getattr(torch, '__version__', '')
