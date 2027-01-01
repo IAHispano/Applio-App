@@ -34,13 +34,9 @@ export const CONVERSION_DEFAULTS: ConversionParameterValues = {
 
 /** Keep retired options from old presets and session drafts out of requests. */
 export function conversionOverrides(values: object | undefined): Partial<ConversionParameterValues> {
-  const overrides = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(values ?? {}).filter(([name]) => Object.hasOwn(CONVERSION_DEFAULTS, name)),
   ) as Partial<ConversionParameterValues>;
-  if (overrides.f0Method === "hspe" || overrides.f0Method === "hspe-fast") {
-    overrides.f0Method = CONVERSION_DEFAULTS.f0Method;
-  }
-  return overrides;
 }
 
 export function useConversionParameters(model = "", workspace = "conversion") {

@@ -219,8 +219,8 @@ export default function AutomaticTrainingPanel({ controls }: { controls: Automat
                 description={t(SETTING_HELP.pitchMethod)}
               >
                 {(isHsvc
-                  ? ["rmvpe", "rmvpe_high", "swiftf0", "hybrid"]
-                  : ["rmvpe", "fcpe", "swift", "crepe"]
+                  ? ["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"]
+                  : ["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"]
                 ).map((s) => (
                   <option key={s} value={s}>
                     {s}

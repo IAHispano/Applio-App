@@ -79,8 +79,8 @@ export default function TrainPage() {
 
   useEffect(() => {
     const allowed = isHsvc
-      ? ["rmvpe", "rmvpe_high", "swiftf0", "hybrid"]
-      : ["rmvpe", "fcpe", "swift", "crepe"];
+      ? ["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"]
+      : ["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"];
     if (!allowed.includes(f0Method)) setF0Method("rmvpe");
   }, [isHsvc, f0Method, setF0Method]);
 
@@ -92,7 +92,7 @@ export default function TrainPage() {
       setEmbedder("spin-v2");
       setNormalizationMode("active_rms");
       setChunk(6.0);
-      if (!["rmvpe", "rmvpe_high", "swiftf0", "hybrid"].includes(f0Method)) {
+      if (!["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"].includes(f0Method)) {
         setF0Method("rmvpe");
       }
     } else {
@@ -101,7 +101,7 @@ export default function TrainPage() {
       setEmbedder("contentvec");
       setNormalizationMode("none");
       setChunk(3.0);
-      if (!["rmvpe", "fcpe", "swift", "crepe"].includes(f0Method)) {
+      if (!["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"].includes(f0Method)) {
         setF0Method("rmvpe");
       }
     }

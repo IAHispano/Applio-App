@@ -88,7 +88,7 @@ export default function ExtractionModal({ controls }: { controls: ExtractionModa
               className="w-full mt-1"
               description={t(SETTING_HELP.pitchMethod)}
             >
-              {["rmvpe", "fcpe", "swift", "crepe"].map((s) => (
+              {["rmvpe", "hspe", "hspe-fast", "fcpe", "swift", "crepe"].map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>

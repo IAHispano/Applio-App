@@ -16,7 +16,7 @@ interface F0CurveExtractorProps {
   fallbackPath?: string;
 }
 
-type MethodType = "rmvpe" | "fcpe" | "crepe" | "swift";
+type MethodType = "rmvpe" | "fcpe" | "crepe" | "swift" | "hspe" | "hspe-fast";
 interface AcceptedExtraction {
   jobId: string;
   uploadedInputPath?: string;
@@ -166,6 +166,8 @@ export default function F0CurveExtractor({ file, fallbackPath }: F0CurveExtracto
             value={method}
             options={[
               { value: "rmvpe", label: "RMVPE" },
+              { value: "hspe", label: "HSPE" },
+              { value: "hspe-fast", label: "HSPE-Fast" },
               { value: "fcpe", label: "FCPE" },
               { value: "swift", label: "SWIFT" },
               { value: "crepe", label: "CREPE" },
